@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import express from 'express';
 import { HttpError } from './errors.js';
 import { MAX_FILE_SIZE } from './files.js';
-import { askInput, listInput, noteInput, starsInput, uploadInput, uuid } from './validate.js';
+import { askInput, listInput, noteInput, SUBJECTS, starsInput, uploadInput, uuid } from './validate.js';
 
 const PAGE_SIZE = 24;
 const UPLOADS_PER_DAY = 30;
@@ -31,6 +31,8 @@ const NOTE_SELECT = `
 
 // Finds text anywhere in a column, with % and _ meaning themselves.
 const likePattern = q => `%${q.replace(/[\\%_]/g, '\\$&')}%`;
+
+const usualSubject = name => SUBJECTS.find(s => s.toLowerCase() === name.toLowerCase());
 
 export function createApp({ db, files, verifyToken, askAi, adminEmail = '' }) {
   const app = express();
@@ -97,7 +99,7 @@ export function createApp({ db, files, verifyToken, askAi, adminEmail = '' }) {
       mine: 'and n.author_id = $1',
       saved: 'and exists (select 1 from saves s where s.note_id = n.id and s.user_id = $1)',
     };
-    const where = `where ($2 = '' or n.subject = $2) and ($3 = '' or
+    const where = `where ($2 = '' or lower(n.subject) = lower($2)) and ($3 = '' or
       concat_ws(' ', n.title, n.topic, n.subject, n.university, array_to_string(n.tags, ' ')) ilike $4)
       and ($5 = '' or n.author_id = $5)
       ${Object.hasOwn(only, view) ? only[view] : ''}`;
@@ -118,8 +120,15 @@ export function createApp({ db, files, verifyToken, askAi, adminEmail = '' }) {
     res.json(await getNote(uuid(req.params.id), user?.id));
   });
 
+  // The usual subjects, then the ones students added. A subject goes away with its last note.
+  app.get('/api/subjects', async (req, res) => {
+    const { rows } = await db.query(
+      'select distinct on (lower(subject)) subject from notes order by lower(subject), created_at, id');
+    res.json([...SUBJECTS, ...rows.map(r => r.subject).filter(name => !usualSubject(name))]);
+  });
+
   app.get('/api/stats', async (req, res) => {
-    const { rows } = await db.query(`select count(*)::int as notes, count(distinct subject)::int as subjects,
+    const { rows } = await db.query(`select count(*)::int as notes, count(distinct lower(subject))::int as subjects,
       coalesce(sum(downloads), 0)::int as downloads from notes`);
     res.json(rows[0]);
   });
@@ -161,13 +170,18 @@ export function createApp({ db, files, verifyToken, askAi, adminEmail = '' }) {
     if (size === null) throw new HttpError(409, 'The file has not finished uploading.');
     if (size < 1 || size > MAX_FILE_SIZE) throw new HttpError(400, 'The file can be at most 20 MB.');
 
+    // "maths" joins "Maths" instead of becoming a second subject.
+    const known = await db.query(
+      'select subject from notes where lower(subject) = lower($1) order by created_at, id limit 1', [note.subject]);
+    const subject = usualSubject(note.subject) ?? known.rows[0]?.subject ?? note.subject;
+
     // One statement, so a double click cannot publish the same upload twice.
     const { rows } = await db.query(
       `with file as (delete from uploads where id = $1 and user_id = $2 returning *)
        insert into notes (author_id, title, subject, topic, university, semester, description, tags, video_id, file_path, file_name, mime, size)
        select user_id, $3, $4, $5, $6, $7, $8, $9::text[], $11, path, file_name, mime, $10::int from file
        returning id`,
-      [note.uploadId, req.user.id, note.title, note.subject, note.topic, note.university,
+      [note.uploadId, req.user.id, note.title, subject, note.topic, note.university,
         note.semester, note.description, note.tags, size, note.videoId]);
     if (!rows.length) throw new HttpError(409, 'This file is already published.');
     res.status(201).json(await getNote(rows[0].id, req.user.id));

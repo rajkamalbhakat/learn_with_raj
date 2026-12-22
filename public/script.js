@@ -5,6 +5,7 @@
 
 import { createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult, updateProfile } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js";
 import { api, auth, canLoginWithoutPopup, esc, plural, showToast } from "./shared.js";
+import { photosToPdf, shrinkPhoto } from "./photos.js";
 
 const provider = new GoogleAuthProvider();
 
@@ -14,7 +15,9 @@ let isAdmin        = false; // only decides which buttons show: the server check
 let shownNotes     = [];
 let currentPage    = 1;
 let latestRequest  = 0;
-let selectedFile   = null;
+let selectedFile   = null; // one PDF or text file, or else:
+let photoPages     = [];   // photos that become one note
+let addingPhotos   = false;
 let currentSubject = '';
 let currentSort    = 'newest';
 let currentView    = '';
@@ -185,17 +188,85 @@ window.dragOver  = e => { e.preventDefault(); document.getElementById('drop-zone
 window.dragLeave = ()  => document.getElementById('drop-zone').classList.remove('dragover');
 window.dropFile  = e  => { e.preventDefault(); window.dragLeave(); handleFiles(e.dataTransfer.files); };
 
-window.handleFiles = function(files) {
+const MAX_PHOTOS = 40;
+
+document.getElementById('camera-btn').addEventListener('click', () => document.getElementById('camera-input').click());
+document.getElementById('file-btn').addEventListener('click', () => document.getElementById('file-input').click());
+['camera-input', 'file-input'].forEach(id => document.getElementById(id).addEventListener('change', async e => {
+  await handleFiles([...e.target.files]);
+  e.target.value = ''; // so the same file can be chosen again
+}));
+
+async function handleFiles(files) {
+  files = [...files];
   if (!files.length) return;
-  selectedFile = files[0];
-  document.getElementById('upload-text').textContent  = `Selected: ${selectedFile.name}`;
-  showToast(`${selectedFile.name} ready`, '#2dd4bf');
-};
+  if (addingPhotos) { showToast('Please wait until your photos are ready', '#fbbf24'); return; }
+
+  const photos = files.filter(f => f.type.startsWith('image/') || /\.(jpe?g|png|heic|heif|webp)$/i.test(f.name));
+  if (!photos.length) {
+    if (files.length > 1) { showToast('Add one PDF or text file at a time', '#fbbf24'); return; }
+    clearFiles();
+    selectedFile = files[0];
+    showFiles();
+    return;
+  }
+  if (photos.length < files.length) { showToast('Photos and other files cannot go in the same note', '#fbbf24'); return; }
+  if (photoPages.length + photos.length > MAX_PHOTOS) { showToast(`One note can have ${MAX_PHOTOS} photos at most`, '#fbbf24'); return; }
+
+  selectedFile = null;
+  addingPhotos = true;
+  try {
+    // One at a time, because phones have little memory
+    for (const [i, photo] of photos.entries()) {
+      document.getElementById('upload-text').textContent = `Preparing photo ${i + 1} of ${photos.length}...`;
+      const page = await shrinkPhoto(photo);
+      photoPages.push({ ...page, url: URL.createObjectURL(page.blob) });
+    }
+  } catch(err) {
+    showToast(err.message, '#fb7185');
+  }
+  addingPhotos = false;
+  showFiles();
+}
+
+function clearFiles() {
+  photoPages.forEach(page => URL.revokeObjectURL(page.url));
+  photoPages   = [];
+  selectedFile = null;
+}
+
+function showFiles() {
+  const count = photoPages.length;
+  document.getElementById('upload-text').textContent = count ? `${plural(count, 'photo')} ready`
+    : selectedFile ? `Selected: ${selectedFile.name}` : 'Add your notes';
+  document.getElementById('camera-btn').textContent  = count ? 'Take another photo' : 'Take photos';
+  document.getElementById('photo-pages').innerHTML   = photoPages.map((page, i) => `
+    <li><img src="${page.url}" alt=""><span>Page ${i + 1}</span>
+      <button type="button" data-page="${i}" aria-label="Remove page ${i + 1}">✕</button></li>`).join('');
+}
+
+document.getElementById('photo-pages').addEventListener('click', e => {
+  const button = e.target.closest('button');
+  if (!button || addingPhotos) return;
+  const [page] = photoPages.splice(Number(button.dataset.page), 1);
+  URL.revokeObjectURL(page.url);
+  showFiles();
+});
+
+// Photos become one file named after the note
+async function fileToUpload(title) {
+  if (!photoPages.length) return selectedFile;
+  const name = title.replace(/[\\/:*?"<>|.\s]+/g, ' ').trim().slice(0, 80) || 'notes';
+  return photoPages.length === 1
+    ? new File([photoPages[0].blob], `${name}.jpg`, { type: 'image/jpeg' })
+    : photosToPdf(photoPages, `${name}.pdf`);
+}
 
 // ── UPLOAD NOTE ───────────────────────────────────────────────
 window.uploadNote = async function() {
   if (!currentUser) { openModal('signup'); return; }
-  if (!selectedFile) { showToast('Please select a file', '#fbbf24'); return; }
+  if (addingPhotos) { showToast('Please wait until your photos are ready', '#fbbf24'); return; }
+  if (!selectedFile && !photoPages.length) { showToast('Please add a photo or a file', '#fbbf24'); return; }
 
   const title   = document.getElementById('note-title').value.trim();
   const subject = isNewSubject() ? document.getElementById('new-subject').value.trim() : document.getElementById('note-subject').value;
@@ -217,8 +288,9 @@ window.uploadNote = async function() {
 
   try {
     // Get an upload link, send the file to it, then publish the note
-    const upload = await api('/uploads', { method: 'POST', body: { fileName: selectedFile.name, size: selectedFile.size } });
-    const sent   = await fetch(upload.url, { method: 'PUT', headers: { 'Content-Type': upload.mime }, body: selectedFile });
+    const file   = await fileToUpload(title);
+    const upload = await api('/uploads', { method: 'POST', body: { fileName: file.name, size: file.size } });
+    const sent   = await fetch(upload.url, { method: 'PUT', headers: { 'Content-Type': upload.mime }, body: file });
     if (!sent.ok) throw new Error('The file could not be sent. Please try again.');
 
     await api('/notes', { method: 'POST', body: {
@@ -234,9 +306,8 @@ window.uploadNote = async function() {
     document.getElementById('new-subject').value   = '';
     showNewSubject();
     document.getElementById('note-semester').value = '';
-    document.getElementById('upload-text').textContent = 'Drop a file here, or tap to choose one';
-    document.getElementById('file-input').value = '';
-    selectedFile = null;
+    clearFiles();
+    showFiles();
 
     refreshAll();
 

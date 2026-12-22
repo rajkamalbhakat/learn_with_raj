@@ -13,6 +13,24 @@ function text(value, label, max, required = false) {
   return clean;
 }
 
+const YOUTUBE_HOSTS = ['youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com', 'youtu.be'];
+
+// Only the video id is kept, so a note can never point anywhere but YouTube.
+function youtubeId(value) {
+  const link = text(value, 'YouTube link', 300);
+  if (!link) return '';
+  const wrong = new HttpError(400, 'That is not a YouTube video link. Copy it from the Share button on YouTube.');
+  let url;
+  try { url = new URL(/^https?:\/\//i.test(link) ? link : `https://${link}`); } catch { throw wrong; }
+  if (!YOUTUBE_HOSTS.includes(url.hostname)) throw wrong;
+  const [first, second] = url.pathname.split('/').filter(Boolean);
+  const id = url.hostname === 'youtu.be' ? first
+    : ['shorts', 'live', 'embed'].includes(first) ? second
+    : url.searchParams.get('v');
+  if (!/^[\w-]{11}$/.test(id ?? '')) throw wrong;
+  return id;
+}
+
 export function uuid(value, message = 'Note not found.') {
   if (typeof value !== 'string' || !UUID.test(value)) throw new HttpError(404, message);
   return value;
@@ -42,6 +60,7 @@ export function noteInput(body = {}) {
     topic: text(body.topic, 'Topic', 100, true),
     university: text(body.university, 'University', 100),
     description: text(body.description, 'Description', 2000),
+    videoId: youtubeId(body.videoLink),
     subject, semester, tags,
   };
 }

@@ -36,6 +36,8 @@ create table if not exists notes (
   downloads   integer not null default 0,
   created_at  timestamptz not null default now()
 );
+-- The 11-character id of a YouTube video that explains the note, or empty.
+alter table notes add column if not exists video_id text not null default '';
 create index if not exists notes_created_idx on notes (created_at desc);
 create index if not exists notes_subject_idx on notes (subject);
 create index if not exists notes_author_idx on notes (author_id);

@@ -3,8 +3,8 @@
 //  Login: Firebase Auth  |  Notes, ratings and files: our API (/api)
 // ============================================================
 
-import { createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, updateProfile } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js";
-import { api, auth, esc, plural, showToast } from "./shared.js";
+import { createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult, updateProfile } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js";
+import { api, auth, canLoginWithoutPopup, esc, plural, showToast } from "./shared.js";
 
 const provider = new GoogleAuthProvider();
 
@@ -155,9 +155,25 @@ window.loginGoogle = async function() {
     closeModalDirect();
     showToast('Logged in with Google!', '#4ade80');
   } catch(e) {
+    if (e.code === 'auth/popup-blocked' && canLoginWithoutPopup) return loginGoogleFullPage();
     document.getElementById('auth-error').textContent = authMessage(e);
   }
 };
+
+// Leaves the site for Google's page and comes back, for browsers that block every new window.
+async function loginGoogleFullPage() {
+  document.getElementById('auth-error').textContent = 'Taking you to Google...';
+  try { await signInWithRedirect(auth, provider); }
+  catch(e) { document.getElementById('auth-error').textContent = authMessage(e); }
+}
+
+// Runs on every page load, and only finds something when the visitor just came back from Google.
+getRedirectResult(auth).then(result => {
+  if (result) showToast('Logged in with Google!', '#4ade80');
+}).catch(e => {
+  openModal('login');
+  document.getElementById('auth-error').textContent = authMessage(e);
+});
 
 window.logoutUser = async function() {
   await signOut(auth);

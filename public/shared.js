@@ -7,9 +7,15 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebas
 import { getAuth } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js";
 
 // ── FIREBASE CONFIG ──────────────────────────────────────────
+// The login helper pages must come from the site's own address, or browsers hide the result of a
+// full-page login. vercel.json passes /__/ on to Firebase. Google only knows the live address, so
+// other addresses (localhost, previews) use Firebase's own and have the pop-up login only.
+const LIVE_HOST = 'learn-with-raj.vercel.app';
+export const canLoginWithoutPopup = location.host === LIVE_HOST;
+
 const firebaseConfig = {
   apiKey: "AIzaSyD-4w7oCyJHn0n3E_SH2VPqTaIn93rqQ18",
-  authDomain: "learnwithraj-e1406.firebaseapp.com",
+  authDomain: canLoginWithoutPopup ? LIVE_HOST : "learnwithraj-e1406.firebaseapp.com",
   projectId: "learnwithraj-e1406",
   messagingSenderId: "1012081771442",
   appId: "1:1012081771442:web:bfe4c85ce8e4114b2d9aab"

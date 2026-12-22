@@ -194,7 +194,7 @@ nav { position:sticky; top:0; z-index:100; display:flex; align-items:center; gap
 footer { display:flex; justify-content:space-between; align-items:center; padding:2rem clamp(1rem,4vw,3rem); color:var(--text2); }
 
 /* SMALL SCREENS */
-@media (max-width:860px) {
+@media (max-width:960px) {
   nav { flex-wrap:wrap; }
   .nav-links { order:3; width:100%; margin:0; gap:1.3rem; overflow-x:auto; white-space:nowrap; }
   .nav-actions { margin-left:auto; }

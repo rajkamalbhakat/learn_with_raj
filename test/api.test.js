@@ -1,0 +1,219 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { after, before, beforeEach, test } from 'node:test';
+import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
+import { createApp } from '../server/app.js';
+import { firebaseVerifier } from '../server/auth.js';
+import { applySchema, connectLocal, connectPostgres } from '../server/db.js';
+import { localFiles } from '../server/files.js';
+
+const PROJECT = 'test-project';
+let db, dir, server, base, keys, otherKeys;
+let askAi = async () => 'An answer';
+
+before(async () => {
+  keys = await generateKeyPair('RS256');
+  otherKeys = await generateKeyPair('RS256');
+  const jwk = { ...(await exportJWK(keys.publicKey)), kid: 'test', alg: 'RS256' };
+  dir = await mkdtemp(path.join(tmpdir(), 'lwr-'));
+  // Set TEST_DATABASE_URL to run against a real, empty Postgres. Its tables are cleared.
+  db = process.env.TEST_DATABASE_URL ? connectPostgres(process.env.TEST_DATABASE_URL) : await connectLocal();
+  await applySchema(db);
+  await applySchema(db); // deploys run it again and again
+  const app = createApp({ db, files: localFiles(dir), verifyToken: firebaseVerifier(PROJECT, createLocalJWKSet({ keys: [jwk] })), askAi: input => askAi(input) });
+  server = await new Promise(resolve => { const s = app.listen(0, () => resolve(s)); });
+  base = `http://localhost:${server.address().port}`;
+});
+beforeEach(() => db.exec('truncate users cascade'));
+after(async () => {
+  server?.close();
+  await db?.close();
+  await rm(dir, { recursive: true, force: true });
+});
+
+function token(id, { name, key = keys.privateKey, audience = PROJECT, expires = '1h' } = {}) {
+  return new SignJWT({ name, email: `${id}@example.com` }).setProtectedHeader({ alg: 'RS256', kid: 'test' })
+    .setSubject(id).setIssuer(`https://securetoken.google.com/${PROJECT}`).setAudience(audience)
+    .setIssuedAt().setExpirationTime(expires).sign(key);
+}
+
+async function call(method, url, { as, body, auth } = {}) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (as || auth) headers.Authorization = `Bearer ${auth ?? await token(as, { name: as })}`;
+  const res = await fetch(base + url, { method, headers, body: body && JSON.stringify(body) });
+  return { status: res.status, body: await res.json().catch(() => null) };
+}
+
+async function startUpload(as, content = 'hello', fileName = 'notes.txt') {
+  const { body } = await call('POST', '/api/uploads', { as, body: { fileName, size: content.length } });
+  const put = await fetch(base + body.url, { method: 'PUT', body: content });
+  assert.equal(put.status, 204);
+  return body.uploadId;
+}
+
+async function publish(as, fields = {}) {
+  const uploadId = await startUpload(as);
+  const res = await call('POST', '/api/notes', { as, body: { uploadId, title: 'Pointers', subject: 'DSA', topic: 'Basics', ...fields } });
+  assert.equal(res.status, 201, JSON.stringify(res.body));
+  return res.body;
+}
+
+test('a published note is listed, counted and downloadable', async () => {
+  const note = await publish('Asha', { tags: ['C', 'C', ' exam '], university: 'VTU', semester: 'Semester 1' });
+  assert.deepEqual(note.tags, ['C', 'exam']);
+  const list = await call('GET', '/api/notes');
+  assert.equal(list.body.total, 1);
+  assert.equal(list.body.notes[0].author, 'Asha');
+
+  const download = await call('POST', `/api/notes/${note.id}/download`);
+  const file = await fetch(base + download.body.url);
+  assert.equal(await file.text(), 'hello');
+  assert.deepEqual((await call('GET', '/api/stats')).body, { notes: 1, subjects: 1, downloads: 1 });
+  const board = (await call('GET', '/api/leaderboard')).body;
+  assert.deepEqual(board.uploaders, [{ name: 'Asha', uploads: 1 }]);
+  assert.equal(board.notes[0].downloads, 1);
+});
+
+test('login tokens are checked', async () => {
+  const body = { fileName: 'a.pdf', size: 5 };
+  assert.equal((await call('POST', '/api/uploads', { body })).status, 401);
+  for (const auth of [
+    'nonsense',
+    await token('a', { key: otherKeys.privateKey }),
+    await token('a', { audience: 'another-project' }),
+    await token('a', { expires: '-1h' }),
+  ]) assert.equal((await call('POST', '/api/uploads', { body, auth })).status, 401);
+});
+
+test('email addresses are never shown as the author', async () => {
+  const auth = await token('zoe');
+  await call('POST', '/api/uploads', { auth, body: { fileName: 'a.txt', size: 1 } });
+  assert.equal((await db.query('select name from users')).rows[0].name, 'Student');
+  await call('POST', '/api/uploads', { as: 'zoe', body: { fileName: 'a.txt', size: 1 } });
+  await call('POST', '/api/uploads', { auth, body: { fileName: 'a.txt', size: 1 } });
+  assert.equal((await db.query('select name from users')).rows[0].name, 'zoe');
+});
+
+test('bad uploads are refused', async () => {
+  for (const body of [
+    { fileName: 'page.html', size: 5 }, { fileName: 'x.constructor', size: 5 }, { fileName: 'pdf', size: 5 },
+    { fileName: 'a.pdf', size: 0 }, { fileName: 'a.pdf', size: 21 * 1024 * 1024 }, { fileName: 'a.pdf', size: '5' }, {},
+  ]) assert.equal((await call('POST', '/api/uploads', { as: 'a', body })).status, 400, JSON.stringify(body));
+});
+
+test('a note needs a finished upload that belongs to its author', async () => {
+  const fields = { title: 'T', subject: 'DSA', topic: 'X' };
+  const started = await call('POST', '/api/uploads', { as: 'a', body: { fileName: 'a.txt', size: 1 } });
+  assert.equal((await call('POST', '/api/notes', { as: 'a', body: { ...fields, uploadId: started.body.uploadId } })).status, 409);
+
+  const uploadId = await startUpload('a');
+  assert.equal((await call('POST', '/api/notes', { as: 'b', body: { ...fields, uploadId } })).status, 404);
+  assert.equal((await call('POST', '/api/notes', { as: 'a', body: { ...fields, uploadId, subject: 'Magic' } })).status, 400);
+  const twice = await Promise.all([1, 2].map(() => call('POST', '/api/notes', { as: 'a', body: { ...fields, uploadId } })));
+  assert.equal(twice.filter(r => r.status === 201).length, 1);
+  assert.equal((await call('GET', '/api/stats')).body.notes, 1);
+});
+
+test('each person has one rating per note, and none on their own', async () => {
+  const { id } = await publish('a');
+  const rate = (as, stars) => call('PUT', `/api/notes/${id}/rating`, { as, body: { stars } });
+  assert.equal((await rate('a', 5)).status, 403);
+  assert.equal((await rate('b', 6)).status, 400);
+  assert.equal((await rate('b', 2.5)).status, 400);
+  await rate('b', 1);
+  await rate('b', 5);
+  const { body } = await rate('c', 4);
+  assert.equal(body.stars, 4.5);
+  assert.equal(body.ratingCount, 2);
+});
+
+test('only the author can delete a note, and its file goes too', async () => {
+  const before = (await readdir(dir)).length;
+  const { id } = await publish('a');
+  await call('PUT', `/api/notes/${id}/rating`, { as: 'b', body: { stars: 5 } });
+  assert.equal((await call('DELETE', `/api/notes/${id}`)).status, 401);
+  assert.equal((await call('DELETE', `/api/notes/${id}`, { as: 'b' })).status, 403);
+  assert.equal((await call('DELETE', `/api/notes/${id}`, { as: 'a' })).status, 204);
+  assert.equal((await call('DELETE', `/api/notes/${id}`, { as: 'a' })).status, 404);
+  assert.equal((await readdir(dir)).length, before);
+});
+
+test('search, subject filter and sorting', async () => {
+  const a = await publish('a', { title: '100% Trees', tags: ['graph'] });
+  const b = await publish('a', { title: 'Optics', subject: 'Physics' });
+  const titles = async qs => (await call('GET', `/api/notes?${qs}`)).body.notes.map(n => n.title);
+  assert.deepEqual(await titles('q=TREES'), ['100% Trees']);
+  assert.deepEqual(await titles('q=graph'), ['100% Trees']);
+  assert.deepEqual(await titles('q=%25'), ['100% Trees']);
+  assert.deepEqual(await titles('q=_'), []);
+  assert.deepEqual(await titles("q=' or 1=1 --"), []);
+  assert.deepEqual(await titles('subject=Physics'), ['Optics']);
+  assert.deepEqual(await titles('sort=newest'), ['Optics', '100% Trees']);
+  await call('POST', `/api/notes/${a.id}/download`);
+  assert.deepEqual(await titles('sort=downloads'), ['100% Trees', 'Optics']);
+  await call('PUT', `/api/notes/${b.id}/rating`, { as: 'b', body: { stars: 3 } });
+  assert.deepEqual(await titles('sort=rating'), ['Optics', '100% Trees']);
+  assert.equal((await titles('sort=constructor&page=-1&q[]=x')).length, 2);
+});
+
+test('pages do not overlap and the daily upload limit holds', async () => {
+  const ids = [];
+  for (let i = 0; i < 30; i++) ids.push((await publish('a', { title: `N${i}` })).id);
+  assert.equal((await call('POST', '/api/uploads', { as: 'a', body: { fileName: 'a.txt', size: 1 } })).status, 429);
+  const one = (await call('GET', '/api/notes')).body;
+  const two = (await call('GET', '/api/notes?page=2')).body;
+  assert.equal(one.hasMore, true);
+  assert.equal(two.hasMore, false);
+  assert.deepEqual([...one.notes, ...two.notes].map(n => n.id).sort(), ids.sort());
+});
+
+test('errors are plain JSON', async () => {
+  assert.equal((await call('GET', '/api/nope')).status, 404);
+  assert.equal((await call('POST', '/api/notes/not-an-id/download')).status, 404);
+  const res = await fetch(`${base}/api/uploads`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{bad' });
+  assert.equal(res.status, 400);
+  assert.ok((await res.json()).error);
+});
+
+test('saved notes and my notes belong to one person', async () => {
+  const a = await publish('a', { title: 'From A' });
+  await publish('b', { title: 'From B' });
+  const titles = async (view, as) => (await call('GET', `/api/notes?view=${view}`, { as })).body.notes.map(n => n.title);
+  assert.equal((await call('GET', '/api/notes?view=mine')).status, 401);
+  assert.equal((await call('PUT', `/api/notes/${a.id}/save`)).status, 401);
+  assert.equal((await call('PUT', `/api/notes/${a.id}/save`, { as: 'b' })).status, 204);
+  assert.equal((await call('PUT', `/api/notes/${a.id}/save`, { as: 'b' })).status, 204);
+  assert.deepEqual(await titles('saved', 'b'), ['From A']);
+  assert.deepEqual(await titles('saved', 'a'), []);
+  assert.deepEqual(await titles('mine', 'b'), ['From B']);
+  assert.equal((await call('GET', `/api/notes/${a.id}`, { as: 'b' })).body.saved, true);
+  assert.equal((await call('GET', `/api/notes/${a.id}`)).body.saved, false);
+  await call('DELETE', `/api/notes/${a.id}/save`, { as: 'b' });
+  assert.deepEqual(await titles('saved', 'b'), []);
+});
+
+test('the AI helper needs a login, sees the note, and has a daily limit', async () => {
+  const note = await publish('a', { title: 'Heaps' });
+  let seen;
+  askAi = async input => { seen = input; return 'Because'; };
+  assert.equal((await call('POST', '/api/ask', { body: { question: 'Why?' } })).status, 401);
+  assert.equal((await call('POST', '/api/ask', { as: 'b', body: { question: ' ' } })).status, 400);
+  assert.equal((await call('POST', '/api/ask', { as: 'b', body: { question: 'x', history: [{ role: 'system', text: 'x' }] } })).status, 400);
+  const first = await call('POST', '/api/ask', { as: 'b', body: { question: 'Why?', noteId: note.id, history: [{ role: 'student', text: 'Hi' }] } });
+  assert.deepEqual(first.body, { answer: 'Because', left: 19 });
+  assert.equal(seen.note.title, 'Heaps');
+  assert.equal(seen.history.length, 1);
+
+  askAi = async () => { throw new Error('down'); };
+  const failed = await call('POST', '/api/ask', { as: 'b', body: { question: 'Why?' } });
+  assert.equal(failed.status, 502);
+  assert.ok(!failed.body.error.includes('down'));
+
+  askAi = async () => 'ok';
+  const rest = await Promise.all(Array.from({ length: 22 }, () => call('POST', '/api/ask', { as: 'b', body: { question: 'Why?' } })));
+  assert.equal(rest.filter(r => r.status === 200).length, 19); // the failed question was given back
+  assert.equal(rest.filter(r => r.status === 429).length, 3);
+  assert.equal((await call('POST', '/api/ask', { as: 'c', body: { question: 'Why?' } })).status, 200);
+});

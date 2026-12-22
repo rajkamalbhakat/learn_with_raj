@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Learn with Raj: free student notes</title>
+  <meta name="description" content="Find, share and download college notes for DSA, C, Physics, DBMS, Maths and OS, and ask an AI helper your doubts.">
+  <script>document.documentElement.dataset.theme = localStorage.getItem('theme') || 'paper';</script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Anek+Devanagari:wght@400;600&family=Anek+Latin:wdth,wght@75..125,400..800&family=Kalam:wght@400;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- NAV -->
+<nav>
+  <a class="nav-logo" href="#top">Learn with Raj</a>
+  <div class="nav-links">
+    <a href="#search">Browse</a>
+    <a href="#upload">Upload</a>
+    <a href="#ask">Ask a doubt</a>
+    <a href="#community">Community</a>
+  </div>
+  <div class="nav-actions">
+    <button class="btn btn-ghost dark-toggle" onclick="toggleDark()">Blackboard</button>
+    <div id="auth-buttons">
+      <button class="btn btn-ghost" onclick="openModal('login')">Log in</button>
+      <button class="btn btn-primary" onclick="openModal('signup')">Sign up</button>
+    </div>
+    <div id="user-info" style="display:none">
+      <span id="user-name"></span>
+      <button class="btn btn-ghost" onclick="logoutUser()">Log out</button>
+    </div>
+  </div>
+</nav>
+
+<!-- HERO -->
+<header class="hero" id="top">
+  <div class="hero-content">
+    <h1>Missed the class? Borrow the notes.</h1>
+    <p class="hero-sub">Free notes shared by other students. Search a topic, or pick a notebook off the shelf.</p>
+    <form class="search-bar" role="search" onsubmit="searchFromHero(event)">
+      <input type="search" id="hero-search" aria-label="Search notes" placeholder="Binary tree, pointers, integration">
+      <button class="btn btn-primary">Search notes</button>
+    </form>
+  </div>
+  <div class="shelf" aria-label="Pick a subject">
+    <button class="book" data-subject="DSA" onclick="browseSubject('DSA')">
+      <span class="book-label"><span class="hand">DSA</span><span class="book-hint">See the notes</span></span>
+    </button>
+    <button class="book" data-subject="C Programming" onclick="browseSubject('C Programming')">
+      <span class="book-label"><span class="hand">C Programming</span><span class="book-hint">See the notes</span></span>
+    </button>
+    <button class="book" data-subject="Physics" onclick="browseSubject('Physics')">
+      <span class="book-label"><span class="hand">Physics</span><span class="book-hint">See the notes</span></span>
+    </button>
+    <button class="book" data-subject="DBMS" onclick="browseSubject('DBMS')">
+      <span class="book-label"><span class="hand">DBMS</span><span class="book-hint">See the notes</span></span>
+    </button>
+    <button class="book" data-subject="Maths" onclick="browseSubject('Maths')">
+      <span class="book-label"><span class="hand">Maths</span><span class="book-hint">See the notes</span></span>
+    </button>
+    <button class="book" data-subject="OS" onclick="browseSubject('OS')">
+      <span class="book-label"><span class="hand">OS</span><span class="book-hint">See the notes</span></span>
+    </button>
+  </div>
+</header>
+
+<!-- SEARCH -->
+<section class="section" id="search">
+  <h2>Browse notes</h2>
+
+  <div class="search-bar">
+    <input type="search" id="main-search" aria-label="Search notes" placeholder="Search by title, topic, university or tag" oninput="filterNotes()">
+  </div>
+
+  <div class="filter-row" id="view-row" style="display:none">
+    <button class="chip view-chip active" onclick="showView(this,'')">Everyone's notes</button>
+    <button class="chip view-chip" onclick="showView(this,'saved')">Saved</button>
+    <button class="chip view-chip" onclick="showView(this,'mine')">My notes</button>
+  </div>
+
+  <div class="filter-row" id="subject-row">
+    <button class="chip filter-chip active" data-filter="" onclick="filterBySubject(this,'')">All subjects</button>
+    <button class="chip filter-chip" data-filter="DSA" onclick="filterBySubject(this,'DSA')">DSA</button>
+    <button class="chip filter-chip" data-filter="C Programming" onclick="filterBySubject(this,'C Programming')">C Programming</button>
+    <button class="chip filter-chip" data-filter="Physics" onclick="filterBySubject(this,'Physics')">Physics</button>
+    <button class="chip filter-chip" data-filter="DBMS" onclick="filterBySubject(this,'DBMS')">DBMS</button>
+    <button class="chip filter-chip" data-filter="Maths" onclick="filterBySubject(this,'Maths')">Maths</button>
+    <button class="chip filter-chip" data-filter="OS" onclick="filterBySubject(this,'OS')">OS</button>
+  </div>
+
+  <div class="results-row">
+    <p id="results-count" aria-live="polite">Loading notes</p>
+    <select class="form-select" aria-label="Sort notes" onchange="sortNotes(this.value)">
+      <option value="newest">Newest first</option>
+      <option value="downloads">Most downloaded</option>
+      <option value="rating">Top rated</option>
+    </select>
+  </div>
+
+  <div class="empty" id="loading-notes">Loading notes...</div>
+  <div class="notes-grid" id="notes-grid" style="display:none"></div>
+  <button class="btn btn-ghost" id="load-more" style="display:none" onclick="loadMore()">Load more</button>
+  <div class="empty" id="no-notes" style="display:none">
+    <p id="no-notes-text">No notes found.</p>
+    <a class="btn btn-primary" href="#upload">Upload notes</a>
+  </div>
+</section>
+
+<!-- UPLOAD -->
+<section class="band" id="upload">
+  <div class="section split">
+    <div>
+      <h2>Lend your notes</h2>
+      <p class="section-sub">Everyone can find and download what you publish. Only you can delete it.</p>
+    </div>
+    <div>
+    <div class="panel" id="upload-login-warn" style="display:none">
+      <p>Log in to upload notes. An account is free.</p>
+      <button class="btn btn-primary" onclick="openModal('signup')">Create account</button>
+    </div>
+
+    <div id="upload-form">
+      <div class="upload-zone" id="drop-zone" role="button" tabindex="0" aria-label="Choose a file to upload"
+        onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();document.getElementById('file-input').click()}"
+        onclick="document.getElementById('file-input').click()"
+        ondragover="dragOver(event)" ondragleave="dragLeave(event)" ondrop="dropFile(event)">
+        <input type="file" id="file-input" hidden accept=".pdf,.png,.jpg,.jpeg,.txt" onchange="handleFiles(this.files)">
+        <div class="upload-text" id="upload-text">Drop a file here, or tap to choose one</div>
+        <div class="upload-sub">PDF, PNG, JPG or TXT, up to 20 MB</div>
+      </div>
+
+      <div class="form-grid">
+        <div class="form-group">
+          <label class="form-label" for="note-title">Title</label>
+          <input class="form-input" id="note-title" placeholder="e.g. Complete Pointer Notes">
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="note-topic">Topic</label>
+          <input class="form-input" id="note-topic" placeholder="e.g. Pointers, Binary Tree...">
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="note-subject">Subject</label>
+          <select class="form-select" id="note-subject">
+            <option value="">Select Subject</option>
+            <option>DSA</option><option>C Programming</option>
+            <option>Physics</option><option>DBMS</option>
+            <option>Maths</option><option>OS</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="note-university">University (optional)</label>
+          <input class="form-input" id="note-university" placeholder="e.g. VTU, SPPU, DU...">
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="note-semester">Semester (optional)</label>
+          <select class="form-select" id="note-semester">
+            <option value="">Select Semester</option>
+            <option>Semester 1</option><option>Semester 2</option>
+            <option>Semester 3</option><option>Semester 4</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="note-tags">Tags, separated by commas (optional)</label>
+          <input class="form-input" id="note-tags" placeholder="e.g. DSA, Trees, Exam">
+        </div>
+        <div class="form-group full">
+          <label class="form-label" for="note-desc">Description (optional)</label>
+          <textarea class="form-textarea" id="note-desc" placeholder="Describe what's in these notes..."></textarea>
+        </div>
+      </div>
+
+      <button class="btn btn-primary" id="publish-btn"
+        onclick="uploadNote()">Publish notes</button>
+    </div>
+    </div>
+  </div>
+</section>
+
+<!-- ASK AI -->
+<section class="section split" id="ask">
+  <div>
+    <h2>Ask a doubt</h2>
+    <p class="section-sub">Ask the AI helper in English, Hindi or any language you like. You get 20 questions a day.</p>
+    <p class="ask-hint">Answers come from Google Gemini and can be wrong, so check the important ones. Don't type private details.</p>
+  </div>
+  <div class="ask-page">
+    <div class="ask-note" id="ask-note" style="display:none">
+      <span id="ask-note-title"></span>
+      <button class="link-btn" onclick="clearAskNote()">Clear</button>
+    </div>
+    <div class="ask-log" id="ask-log" aria-live="polite"></div>
+    <form class="ask-form" onsubmit="askDoubt(event)">
+      <textarea class="hand" id="ask-input" maxlength="2000" required aria-label="Your doubt"
+        placeholder="What is the difference between a stack and a queue?"></textarea>
+      <button class="btn btn-primary" id="ask-btn">Ask</button>
+    </form>
+  </div>
+</section>
+
+<!-- COMMUNITY -->
+<section class="band" id="community">
+  <div class="section">
+    <h2>Who's sharing</h2>
+    <p class="section-sub">Students have shared <b id="s1">0</b> notes in <b id="s2">0</b> subjects, downloaded <b id="s3">0</b> times.</p>
+    <div class="leaderboard-grid">
+      <div>
+        <h3>Top uploaders</h3>
+        <ol class="rank-list" id="uploaders-list"></ol>
+      </div>
+      <div>
+        <h3>Most downloaded notes</h3>
+        <ol class="rank-list" id="helpful-list"></ol>
+      </div>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <span>© 2026 Learn with Raj</span>
+  <button class="link-btn dark-toggle" onclick="toggleDark()">Blackboard</button>
+</footer>
+
+<!-- DIALOG -->
+<div class="modal-overlay" id="auth-modal" onclick="closeModal(event)">
+  <div class="modal" role="dialog" aria-modal="true" aria-label="Details">
+    <button class="modal-close" aria-label="Close" onclick="document.getElementById('auth-modal').classList.remove('open')">✕</button>
+    <div id="modal-body"></div>
+  </div>
+</div>
+
+<!-- TOAST -->
+<div class="toast" id="toast" role="status">
+  <div class="toast-dot" id="toast-dot"></div>
+  <span id="toast-msg"></span>
+</div>
+
+<script type="module" src="script.js"></script>
+</body>
+</html>

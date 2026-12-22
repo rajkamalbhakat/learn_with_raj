@@ -1,0 +1,558 @@
+// ============================================================
+//  Learn with Raj — script.js
+//  Login: Firebase Auth  |  Notes, ratings and files: our API (/api)
+// ============================================================
+
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js";
+import { getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, updateProfile } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js";
+
+// ── FIREBASE CONFIG ──────────────────────────────────────────
+const firebaseConfig = {
+  apiKey: "AIzaSyD-4w7oCyJHn0n3E_SH2VPqTaIn93rqQ18",
+  authDomain: "learnwithraj-e1406.firebaseapp.com",
+  projectId: "learnwithraj-e1406",
+  messagingSenderId: "1012081771442",
+  appId: "1:1012081771442:web:bfe4c85ce8e4114b2d9aab"
+};
+
+// ── INIT ─────────────────────────────────────────────────────
+const app      = initializeApp(firebaseConfig);
+const auth     = getAuth(app);
+const provider = new GoogleAuthProvider();
+
+// ── STATE ─────────────────────────────────────────────────────
+let currentUser    = null;
+let shownNotes     = [];
+let currentPage    = 1;
+let latestRequest  = 0;
+let selectedFile   = null;
+let currentSubject = '';
+let currentSort    = 'newest';
+let currentView    = '';
+let askHistory     = [];
+let askNote        = null;
+
+// ── API ───────────────────────────────────────────────────────
+async function api(path, { method = 'GET', body } = {}) {
+  const headers = {};
+  if (body) headers['Content-Type'] = 'application/json';
+  if (currentUser) headers.Authorization = `Bearer ${await currentUser.getIdToken()}`;
+  const res  = await fetch(`/api${path}`, { method, headers, body: body && JSON.stringify(body) });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(data?.error || 'The server did not respond. Please try again.');
+  return data;
+}
+
+// Everything students type goes through this before it is put into the page.
+function esc(value) {
+  return String(value ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[c]);
+}
+
+// ── AUTH STATE ────────────────────────────────────────────────
+onAuthStateChanged(auth, user => {
+  currentUser = user;
+  if (user) {
+    document.getElementById('auth-buttons').style.display = 'none';
+    document.getElementById('user-info').style.display    = 'flex';
+    document.getElementById('user-name').textContent      = user.displayName || user.email;
+    document.getElementById('upload-login-warn').style.display = 'none';
+    document.getElementById('upload-form').style.display        = 'block';
+  } else {
+    document.getElementById('auth-buttons').style.display = 'flex';
+    document.getElementById('user-info').style.display    = 'none';
+    document.getElementById('upload-login-warn').style.display = 'block';
+    document.getElementById('upload-form').style.display        = 'none';
+    currentView = '';
+    document.querySelectorAll('.view-chip').forEach((c, i) => c.classList.toggle('active', i === 0));
+  }
+  document.getElementById('view-row').style.display = user ? 'flex' : 'none';
+  // Another person may use this browser next, so the last conversation goes away.
+  askHistory = [];
+  document.getElementById('ask-log').replaceChildren();
+  refreshAll(); // also the first load of the page
+});
+
+// ── AUTH MODAL ────────────────────────────────────────────────
+window.openModal = function(type) {
+  const login = type === 'login';
+  document.getElementById('modal-body').innerHTML = `
+    <div class="modal-title">${login ? 'Log in' : 'Create your account'}</div>
+    <div class="modal-sub">${login ? 'Upload, save and rate notes, and ask doubts.' : 'It is free. You need one to upload notes and ask doubts.'}</div>
+    <button class="social-btn" onclick="loginGoogle()">Continue with Google</button>
+    <div class="divider">or use your email</div>
+    <form onsubmit="event.preventDefault(); ${login ? 'loginEmail()' : 'signupEmail()'}">
+      ${login ? '' : `<div class="form-group">
+        <label class="form-label" for="signup-name">Name, shown on your notes</label>
+        <input class="form-input" id="signup-name" autocomplete="name" maxlength="80" required>
+      </div>`}
+      <div class="form-group">
+        <label class="form-label" for="auth-email">Email</label>
+        <input class="form-input" id="auth-email" type="email" autocomplete="email" required>
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="auth-pass">Password</label>
+        <input class="form-input" id="auth-pass" type="password" autocomplete="${login ? 'current-password' : 'new-password'}" ${login ? '' : 'minlength="6"'} required>
+      </div>
+      <button class="btn btn-primary modal-main">${login ? 'Log in' : 'Create account'}</button>
+    </form>
+    <p id="auth-error" class="auth-error" role="alert"></p>
+    <p class="auth-switch">${login
+      ? `New here? <a href="#" onclick="event.preventDefault(); openModal('signup')">Create an account</a>`
+      : `Have an account? <a href="#" onclick="event.preventDefault(); openModal('login')">Log in</a>`}</p>`;
+  document.getElementById('auth-modal').classList.add('open');
+};
+
+function authMessage(err) {
+  const messages = {
+    'auth/invalid-credential':     'Wrong email or password. If you signed up with Google, use that button.',
+    'auth/wrong-password':         'Wrong email or password.',
+    'auth/user-not-found':         'Wrong email or password.',
+    'auth/email-already-in-use':   'This email already has an account. Log in instead.',
+    'auth/weak-password':          'Use at least 6 characters for the password.',
+    'auth/invalid-email':          'Check the email address.',
+    'auth/too-many-requests':      'Too many tries. Wait a few minutes and try again.',
+    'auth/network-request-failed': 'No connection. Check your internet and try again.',
+    'auth/popup-blocked':          'Your browser blocked the Google window. Allow pop-ups and try again.',
+    'auth/popup-closed-by-user':   'The Google window was closed before you finished.',
+    'auth/unauthorized-domain':    'Google login does not work at this address. Use learn-with-raj.vercel.app, or your email and password.',
+  };
+  if (!messages[err.code]) console.error(err);
+  return messages[err.code] || 'Could not log you in. Please try again.';
+}
+
+window.loginEmail = async function() {
+  const email = document.getElementById('auth-email').value.trim();
+  const pass  = document.getElementById('auth-pass').value;
+  try {
+    await signInWithEmailAndPassword(auth, email, pass);
+    closeModalDirect();
+    showToast('Logged in successfully!', '#4ade80');
+  } catch(e) {
+    document.getElementById('auth-error').textContent = authMessage(e);
+  }
+};
+
+window.signupEmail = async function() {
+  const name  = document.getElementById('signup-name').value.trim();
+  const email = document.getElementById('auth-email').value.trim();
+  const pass  = document.getElementById('auth-pass').value;
+  try {
+    const cred = await createUserWithEmailAndPassword(auth, email, pass);
+    await updateProfile(cred.user, { displayName: name });
+    await cred.user.getIdToken(true); // the first token was made before the name was saved
+    if (name) document.getElementById('user-name').textContent = name;
+    closeModalDirect();
+    showToast(`Welcome, ${name}!`, '#4ade80');
+  } catch(e) {
+    document.getElementById('auth-error').textContent = authMessage(e);
+  }
+};
+
+window.loginGoogle = async function() {
+  try {
+    await signInWithPopup(auth, provider);
+    closeModalDirect();
+    showToast('Logged in with Google!', '#4ade80');
+  } catch(e) {
+    document.getElementById('auth-error').textContent = authMessage(e);
+  }
+};
+
+window.logoutUser = async function() {
+  await signOut(auth);
+  showToast('Logged out.', '#a09fc0');
+};
+
+// ── FILE HANDLING ─────────────────────────────────────────────
+window.dragOver  = e => { e.preventDefault(); document.getElementById('drop-zone').classList.add('dragover'); };
+window.dragLeave = ()  => document.getElementById('drop-zone').classList.remove('dragover');
+window.dropFile  = e  => { e.preventDefault(); window.dragLeave(); handleFiles(e.dataTransfer.files); };
+
+window.handleFiles = function(files) {
+  if (!files.length) return;
+  selectedFile = files[0];
+  document.getElementById('upload-text').textContent  = `Selected: ${selectedFile.name}`;
+  showToast(`${selectedFile.name} ready`, '#2dd4bf');
+};
+
+// ── UPLOAD NOTE ───────────────────────────────────────────────
+window.uploadNote = async function() {
+  if (!currentUser) { openModal('signup'); return; }
+  if (!selectedFile) { showToast('Please select a file', '#fbbf24'); return; }
+
+  const title   = document.getElementById('note-title').value.trim();
+  const subject = document.getElementById('note-subject').value;
+  const topic   = document.getElementById('note-topic').value.trim();
+  const uni     = document.getElementById('note-university').value.trim();
+  const sem     = document.getElementById('note-semester').value;
+  const desc    = document.getElementById('note-desc').value.trim();
+  const tagsRaw = document.getElementById('note-tags').value.trim();
+  const tags    = tagsRaw ? tagsRaw.split(',').map(t => t.trim()).filter(Boolean) : [];
+
+  if (!title)   { showToast('Please enter a title', '#fbbf24'); return; }
+  if (!subject) { showToast('Please select a subject', '#fbbf24'); return; }
+  if (!topic)   { showToast('Please enter a topic', '#fbbf24'); return; }
+
+  const btn = document.getElementById('publish-btn');
+  btn.textContent = 'Uploading...';
+  btn.disabled = true;
+
+  try {
+    // Get an upload link, send the file to it, then publish the note
+    const upload = await api('/uploads', { method: 'POST', body: { fileName: selectedFile.name, size: selectedFile.size } });
+    const sent   = await fetch(upload.url, { method: 'PUT', headers: { 'Content-Type': upload.mime }, body: selectedFile });
+    if (!sent.ok) throw new Error('The file could not be sent. Please try again.');
+
+    await api('/notes', { method: 'POST', body: {
+      uploadId: upload.uploadId, title, subject, topic,
+      university: uni, semester: sem, description: desc, tags
+    } });
+
+    showToast('Notes published! Everyone can find them now.', '#4ade80');
+
+    // Reset form
+    ['note-title','note-topic','note-university','note-desc','note-tags'].forEach(id => document.getElementById(id).value = '');
+    document.getElementById('note-subject').value  = '';
+    document.getElementById('note-semester').value = '';
+    document.getElementById('upload-text').textContent = 'Drop a file here, or tap to choose one';
+    document.getElementById('file-input').value = '';
+    selectedFile = null;
+
+    refreshAll();
+
+  } catch(err) {
+    console.error(err);
+    showToast('Upload failed: ' + err.message, '#fb7185');
+  }
+
+  btn.textContent = 'Publish notes';
+  btn.disabled = false;
+};
+
+// ── LOAD NOTES ────────────────────────────────────────────────
+async function loadNotes(page = 1) {
+  const request = ++latestRequest;
+  const more    = document.getElementById('load-more');
+  more.disabled = true;
+
+  try {
+    const params = new URLSearchParams({
+      q: document.getElementById('main-search').value.trim(),
+      subject: currentSubject, sort: currentSort, view: currentView, page
+    });
+    const data = await api(`/notes?${params}`);
+    if (request !== latestRequest) return; // a newer search has started
+
+    currentPage = page;
+    const seen  = new Set(shownNotes.map(n => n.id));
+    shownNotes  = page === 1 ? data.notes : [...shownNotes, ...data.notes.filter(n => !seen.has(n.id))];
+    document.getElementById('loading-notes').style.display = 'none';
+    document.getElementById('no-notes-text').textContent = currentView === 'saved' ? 'You have not saved any notes here yet.'
+      : currentView === 'mine' ? 'You have not uploaded any notes here yet.' : 'No notes found.';
+    document.getElementById('no-notes').style.display      = shownNotes.length ? 'none' : 'block';
+    document.getElementById('notes-grid').style.display    = shownNotes.length ? 'grid' : 'none';
+    document.getElementById('results-count').textContent   = data.total
+      ? `Showing ${shownNotes.length} of ${data.total} note${data.total!==1?'s':''}` : 'No notes found';
+    more.style.display = data.hasMore ? 'block' : 'none';
+    renderNotes();
+  } catch(e) {
+    if (request !== latestRequest) return;
+    console.error(e);
+    document.getElementById('loading-notes').style.display = 'none';
+    document.getElementById('results-count').textContent   = `Could not load notes. ${e.message}`;
+  } finally {
+    if (request === latestRequest) more.disabled = false;
+  }
+}
+
+window.loadMore = () => loadNotes(currentPage + 1);
+
+function refreshAll() {
+  loadNotes();
+  loadStats();
+  loadLeaderboard();
+}
+
+// ── STATS ─────────────────────────────────────────────────────
+async function loadStats() {
+  try {
+    const stats = await api('/stats');
+    animateCount('s1', stats.notes);
+    animateCount('s2', stats.subjects);
+    animateCount('s3', stats.downloads);
+  } catch(e) { console.error(e); }
+}
+
+// ── LEADERBOARD ───────────────────────────────────────────────
+async function loadLeaderboard() {
+  let data;
+  try {
+    data = await api('/leaderboard');
+  } catch(e) {
+    console.error(e);
+    renderLeaderboard([], 'uploaders-list', 'Could not load. Please try again later.');
+    renderLeaderboard([], 'helpful-list', 'Could not load. Please try again later.');
+    return;
+  }
+
+  renderLeaderboard(data.uploaders.map(u => ({ name: u.name, sub: plural(u.uploads, 'note') })), 'uploaders-list', 'Nobody has uploaded yet. Be the first.');
+  renderLeaderboard(data.notes.map(n => ({ name: n.title, sub: plural(n.downloads, 'download') })), 'helpful-list', 'Notes show up here once they are uploaded.');
+}
+
+function plural(count, word) {
+  return `${count.toLocaleString()} ${word}${count === 1 ? '' : 's'}`;
+}
+
+function renderLeaderboard(list, containerId, emptyText) {
+  document.getElementById(containerId).innerHTML = list.length
+    ? list.map(item => `<li><span class="rank-name">${esc(item.name)}</span><span class="rank-sub">${esc(item.sub)}</span></li>`).join('')
+    : `<li class="none">${esc(emptyText)}</li>`;
+}
+
+// ── FILTER & SORT ─────────────────────────────────────────────
+function fileKind(mime) {
+  return mime === 'application/pdf' ? 'PDF' : mime.startsWith('image/') ? 'Image' : 'Text';
+}
+
+function renderNotes() {
+  document.getElementById('notes-grid').innerHTML = shownNotes.map(n => {
+    const mine = currentUser?.uid === n.authorId;
+    return `
+    <article class="note-card" data-subject="${esc(n.subject)}">
+      <button class="note-cover" onclick="openNote('${n.id}')">
+        <span class="note-label">
+          <span class="note-title hand">${esc(n.title)}</span>
+          <span class="note-line"><b>Subject</b>${esc(n.subject)}</span>
+          <span class="note-line"><b>Topic</b>${esc(n.topic)}</span>
+          <span class="note-line"><b>By</b>${esc(n.author)}</span>
+          ${n.university ? `<span class="note-line"><b>College</b>${esc(n.university)}</span>` : ''}
+        </span>
+      </button>
+      <div class="note-facts">
+        <span>${n.ratingCount ? `<span class="stars" aria-hidden="true">★</span> ${n.stars.toFixed(1)}` : 'Not rated yet'}</span>
+        <span>${fileKind(n.mime)}, ${plural(n.downloads, 'download')}</span>
+      </div>
+      <div class="note-actions">
+        <button class="link-btn" onclick="downloadNote('${n.id}',event)">Download</button>
+        <button class="link-btn" onclick="toggleSave('${n.id}',event)">${n.saved ? 'Unsave' : 'Save'}</button>
+        ${mine ? `<button class="link-btn danger" onclick="deleteNote('${n.id}',event)">Delete</button>` : ''}
+      </div>
+    </article>`;
+  }).join('');
+}
+
+let searchTimer;
+window.filterNotes = function() {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(loadNotes, 250); // wait for a pause in typing
+};
+
+window.searchFromHero = function(e) {
+  e.preventDefault();
+  document.getElementById('main-search').value = document.getElementById('hero-search').value;
+  loadNotes();
+  document.getElementById('search').scrollIntoView();
+};
+
+window.browseSubject = function(subject) {
+  filterBySubject(document.querySelector(`.filter-chip[data-filter="${subject}"]`), subject);
+  document.getElementById('search').scrollIntoView();
+};
+
+window.filterBySubject = function(el, subj) {
+  document.querySelectorAll('.filter-chip').forEach(c => c.classList.remove('active'));
+  el.classList.add('active');
+  currentSubject = subj;
+  filterNotes();
+};
+
+window.showView = function(el, view) {
+  document.querySelectorAll('.view-chip').forEach(c => c.classList.remove('active'));
+  el.classList.add('active');
+  currentView = view;
+  loadNotes();
+};
+
+window.sortNotes = function(val) { currentSort = val; filterNotes(); };
+
+// ── DOWNLOAD ──────────────────────────────────────────────────
+window.downloadNote = async function(id, e) {
+  e.stopPropagation();
+  const tab = window.open('', '_blank'); // opened now, because browsers block tabs opened after a wait
+  try {
+    const { url } = await api(`/notes/${id}/download`, { method: 'POST' });
+    if (tab) { tab.opener = null; tab.location = url; } else window.location = url;
+    showToast('Download started!', '#4ade80');
+    refreshAll();
+  } catch(err) {
+    tab?.close();
+    showToast(err.message, '#fb7185');
+  }
+};
+
+// ── RATING ────────────────────────────────────────────────────
+window.rateNote = async function(id, stars) {
+  if (!currentUser) { openModal('login'); return; }
+  try {
+    await api(`/notes/${id}/rating`, { method: 'PUT', body: { stars } });
+    showToast(`You rated this ${stars} out of 5.`, '#fbbf24');
+    openNote(id);
+    loadNotes();
+  } catch(err) { showToast(err.message, '#fb7185'); }
+};
+
+// ── SAVE FOR LATER ────────────────────────────────────────────
+window.toggleSave = async function(id, e) {
+  e.stopPropagation();
+  if (!currentUser) { showToast('Log in to save notes', '#fbbf24'); return; }
+  const note = shownNotes.find(n => n.id === id);
+  try {
+    await api(`/notes/${id}/save`, { method: note.saved ? 'DELETE' : 'PUT' });
+    showToast(note.saved ? 'Removed from saved.' : 'Saved for later!', '#2dd4bf');
+    loadNotes();
+  } catch(err) { showToast(err.message, '#fb7185'); }
+};
+
+// ── NOTE DETAILS ──────────────────────────────────────────────
+window.openNote = async function(id) {
+  let n;
+  try { n = await api(`/notes/${encodeURIComponent(id)}`); }
+  catch(err) { showToast(err.message, '#fb7185'); return; }
+
+  const facts = [
+    ['Subject', n.subject], ['Topic', n.topic], ['By', n.author], ['College', n.university], ['Semester', n.semester],
+    ['Shared', new Date(n.createdAt).toLocaleDateString(undefined, { dateStyle: 'medium' })],
+    ['File', `${fileKind(n.mime)}, ${plural(n.downloads, 'download')}`],
+    ['Rating', n.ratingCount ? `${n.stars.toFixed(1)} out of 5, from ${plural(n.ratingCount, 'student')}` : 'Not rated yet'],
+    ['Tags', n.tags.join(', ')],
+  ].filter(([, value]) => value);
+  const mine = currentUser?.uid === n.authorId;
+  document.getElementById('modal-body').innerHTML = `
+    <div class="modal-title hand">${esc(n.title)}</div>
+    ${n.description ? `<div class="detail-desc">${esc(n.description)}</div>` : ''}
+    <dl class="detail-facts">${facts.map(([label, value]) => `<dt>${label}</dt><dd>${esc(value)}</dd>`).join('')}</dl>
+    ${mine ? '' : `<div class="rate-row"><span>Rate these notes</span>${[1,2,3,4,5].map(i =>
+      `<button onclick="rateNote('${n.id}',${i})" aria-label="${i} out of 5">★</button>`).join('')}</div>`}
+    <div class="detail-actions">
+      <button class="btn btn-primary" onclick="downloadNote('${n.id}',event)">Download</button>
+      <button class="btn btn-ghost" id="detail-ask">Ask a doubt about this</button>
+      <button class="btn btn-ghost" id="detail-link">Copy link</button>
+    </div>`;
+  document.getElementById('detail-ask').addEventListener('click', () => {
+    askNote    = { id: n.id };
+    askHistory = [];
+    document.getElementById('ask-log').replaceChildren();
+    document.getElementById('ask-note-title').textContent = `Asking about: ${n.title}`;
+    document.getElementById('ask-note').style.display = 'flex';
+    closeModalDirect();
+    document.getElementById('ask').scrollIntoView({ behavior: 'smooth' });
+    document.getElementById('ask-input').focus({ preventScroll: true });
+  });
+  document.getElementById('detail-link').addEventListener('click', async () => {
+    const link = `${location.origin}/?note=${n.id}`;
+    try { await navigator.clipboard.writeText(link); showToast('Link copied!', '#2dd4bf'); }
+    catch { showToast(link, '#2dd4bf'); }
+  });
+  document.getElementById('auth-modal').classList.add('open');
+};
+
+// ── ASK AI ────────────────────────────────────────────────────
+function addAskMessage(role, text) {
+  const el = document.createElement('div');
+  el.className   = `ask-msg ${role}`;
+  el.textContent = text;
+  const log = document.getElementById('ask-log');
+  log.append(el);
+  log.scrollTop = log.scrollHeight;
+  return el;
+}
+
+window.clearAskNote = function() {
+  askNote = null;
+  document.getElementById('ask-note').style.display = 'none';
+};
+
+window.askDoubt = async function(e) {
+  e.preventDefault();
+  if (!currentUser) { openModal('login'); return; }
+  const input    = document.getElementById('ask-input');
+  const btn      = document.getElementById('ask-btn');
+  const question = input.value.trim();
+  if (!question || btn.disabled) return;
+
+  const history  = askHistory; // logging out or switching note starts a new list
+  btn.disabled   = true;
+  input.value    = '';
+  const asked    = addAskMessage('student', question);
+  const reply    = addAskMessage('helper', 'Thinking...');
+  try {
+    const { answer, left } = await api('/ask', { method: 'POST', body: { question, history: history.slice(-6), noteId: askNote?.id } });
+    reply.textContent = answer;
+    asked.scrollIntoView({ block: 'nearest' });
+    history.push({ role: 'student', text: question }, { role: 'helper', text: answer });
+    if (left <= 5) showToast(`${left} question${left!==1?'s':''} left today`, '#fbbf24');
+  } catch(err) {
+    asked.remove();
+    reply.remove();
+    input.value = question;
+    showToast(err.message, '#fb7185');
+  } finally {
+    btn.disabled = false;
+  }
+};
+
+// ── DELETE ────────────────────────────────────────────────────
+window.deleteNote = async function(id, e) {
+  e.stopPropagation();
+  if (!confirm('Delete this note? This cannot be undone.')) return;
+  try {
+    await api(`/notes/${id}`, { method: 'DELETE' });
+    showToast('Note deleted.', '#a09fc0');
+    refreshAll();
+  } catch(err) { showToast(err.message, '#fb7185'); }
+};
+
+// ── DARK MODE ─────────────────────────────────────────────────
+function setTheme(theme) {
+  document.documentElement.dataset.theme = theme;
+  document.querySelectorAll('.dark-toggle').forEach(b => { b.textContent = theme === 'board' ? 'Paper' : 'Blackboard'; });
+}
+window.toggleDark = function() {
+  const theme = document.documentElement.dataset.theme === 'board' ? 'paper' : 'board';
+  localStorage.setItem('theme', theme);
+  setTheme(theme);
+};
+setTheme(document.documentElement.dataset.theme);
+
+// ── TOAST ─────────────────────────────────────────────────────
+window.showToast = function(msg, color) {
+  const t = document.getElementById('toast');
+  document.getElementById('toast-msg').textContent      = msg;
+  document.getElementById('toast-dot').style.background = color;
+  t.classList.add('show');
+  setTimeout(() => t.classList.remove('show'), 3200);
+};
+
+// ── MODAL ─────────────────────────────────────────────────────
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModalDirect(); });
+
+window.closeModal = function(e) {
+  if (e.target.id === 'auth-modal') document.getElementById('auth-modal').classList.remove('open');
+};
+function closeModalDirect() { document.getElementById('auth-modal').classList.remove('open'); }
+
+// ── ANIMATE COUNTER ───────────────────────────────────────────
+function animateCount(id, target) {
+  let cur = 0;
+  const step = Math.max(1, Math.ceil(target / 60));
+  const t = setInterval(() => {
+    cur = Math.min(cur + step, target);
+    document.getElementById(id).textContent = cur.toLocaleString();
+    if (cur >= target) clearInterval(t);
+  }, 20);
+}
+
+// ── INIT ──────────────────────────────────────────────────────
+// Notes load once Firebase says who is logged in (see AUTH STATE).
+const sharedNote = new URLSearchParams(location.search).get('note');
+if (sharedNote) openNote(sharedNote);

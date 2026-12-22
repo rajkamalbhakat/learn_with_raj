@@ -31,7 +31,6 @@ let currentSort    = 'newest';
 let currentView    = '';
 let askHistory     = [];
 let askNote        = null;
-let isDark         = true;
 
 // ── API ───────────────────────────────────────────────────────
 async function api(path, { method = 'GET', body } = {}) {
@@ -55,7 +54,7 @@ onAuthStateChanged(auth, user => {
   if (user) {
     document.getElementById('auth-buttons').style.display = 'none';
     document.getElementById('user-info').style.display    = 'flex';
-    document.getElementById('user-name').textContent      = `👋 ${user.displayName || user.email}`;
+    document.getElementById('user-name').textContent      = user.displayName || user.email;
     document.getElementById('upload-login-warn').style.display = 'none';
     document.getElementById('upload-form').style.display        = 'block';
   } else {
@@ -75,58 +74,41 @@ onAuthStateChanged(auth, user => {
 
 // ── AUTH MODAL ────────────────────────────────────────────────
 window.openModal = function(type) {
-  const body = document.getElementById('modal-body');
-  body.innerHTML = type === 'login' ? `
-    <div class="modal-title">Welcome back 👋</div>
-    <div class="modal-sub">Log in to upload and rate notes.</div>
-    <button class="social-btn" onclick="loginGoogle()">🔵 Continue with Google</button>
-    <div class="divider"><span>or email</span></div>
-    <div class="form-group" style="margin-bottom:12px">
-      <label class="form-label">Email</label>
-      <input class="form-input" id="login-email" type="email" placeholder="you@college.edu">
-    </div>
-    <div class="form-group" style="margin-bottom:16px">
-      <label class="form-label">Password</label>
-      <input class="form-input" id="login-pass" type="password" placeholder="••••••••">
-    </div>
-    <button class="btn btn-primary" style="width:100%;padding:12px;border-radius:10px" onclick="loginEmail()">Log In</button>
-    <p id="auth-error" style="color:#fb7185;font-size:13px;margin-top:8px;text-align:center"></p>
-    <p style="text-align:center;font-size:13px;color:var(--text3);margin-top:1rem">
-      No account? <a href="#" style="color:var(--accent2)" onclick="openModal('signup')">Sign up free</a>
-    </p>
-  ` : `
-    <div class="modal-title">Join Learn with Raj 🚀</div>
-    <div class="modal-sub">Free account — upload and find notes instantly.</div>
-    <button class="social-btn" onclick="loginGoogle()">🔵 Sign up with Google</button>
-    <div class="divider"><span>or email</span></div>
-    <div class="form-group" style="margin-bottom:12px">
-      <label class="form-label">Full Name</label>
-      <input class="form-input" id="signup-name" type="text" placeholder="Your name">
-    </div>
-    <div class="form-group" style="margin-bottom:12px">
-      <label class="form-label">Email</label>
-      <input class="form-input" id="signup-email" type="email" placeholder="you@college.edu">
-    </div>
-    <div class="form-group" style="margin-bottom:16px">
-      <label class="form-label">Password</label>
-      <input class="form-input" id="signup-pass" type="password" placeholder="Create a password">
-    </div>
-    <button class="btn btn-primary" style="width:100%;padding:12px;border-radius:10px" onclick="signupEmail()">Create Account</button>
-    <p id="auth-error" style="color:#fb7185;font-size:13px;margin-top:8px;text-align:center"></p>
-    <p style="text-align:center;font-size:13px;color:var(--text3);margin-top:1rem">
-      Have an account? <a href="#" style="color:var(--accent2)" onclick="openModal('login')">Log in</a>
-    </p>
-  `;
+  const login = type === 'login';
+  document.getElementById('modal-body').innerHTML = `
+    <div class="modal-title">${login ? 'Log in' : 'Create your account'}</div>
+    <div class="modal-sub">${login ? 'Upload, save and rate notes, and ask doubts.' : 'It is free. You need one to upload notes and ask doubts.'}</div>
+    <button class="social-btn" onclick="loginGoogle()">Continue with Google</button>
+    <div class="divider">or use your email</div>
+    <form onsubmit="event.preventDefault(); ${login ? 'loginEmail()' : 'signupEmail()'}">
+      ${login ? '' : `<div class="form-group">
+        <label class="form-label" for="signup-name">Name, shown on your notes</label>
+        <input class="form-input" id="signup-name" autocomplete="name" maxlength="80" required>
+      </div>`}
+      <div class="form-group">
+        <label class="form-label" for="auth-email">Email</label>
+        <input class="form-input" id="auth-email" type="email" autocomplete="email" required>
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="auth-pass">Password</label>
+        <input class="form-input" id="auth-pass" type="password" autocomplete="${login ? 'current-password' : 'new-password'}" ${login ? '' : 'minlength="6"'} required>
+      </div>
+      <button class="btn btn-primary modal-main">${login ? 'Log in' : 'Create account'}</button>
+    </form>
+    <p id="auth-error" class="auth-error" role="alert"></p>
+    <p class="auth-switch">${login
+      ? `New here? <a href="#" onclick="event.preventDefault(); openModal('signup')">Create an account</a>`
+      : `Have an account? <a href="#" onclick="event.preventDefault(); openModal('login')">Log in</a>`}</p>`;
   document.getElementById('auth-modal').classList.add('open');
 };
 
 window.loginEmail = async function() {
-  const email = document.getElementById('login-email').value.trim();
-  const pass  = document.getElementById('login-pass').value;
+  const email = document.getElementById('auth-email').value.trim();
+  const pass  = document.getElementById('auth-pass').value;
   try {
     await signInWithEmailAndPassword(auth, email, pass);
     closeModalDirect();
-    showToast('✅', 'Logged in successfully!', '#4ade80');
+    showToast('Logged in successfully!', '#4ade80');
   } catch(e) {
     document.getElementById('auth-error').textContent = e.message;
   }
@@ -134,15 +116,15 @@ window.loginEmail = async function() {
 
 window.signupEmail = async function() {
   const name  = document.getElementById('signup-name').value.trim();
-  const email = document.getElementById('signup-email').value.trim();
-  const pass  = document.getElementById('signup-pass').value;
+  const email = document.getElementById('auth-email').value.trim();
+  const pass  = document.getElementById('auth-pass').value;
   try {
     const cred = await createUserWithEmailAndPassword(auth, email, pass);
     await updateProfile(cred.user, { displayName: name });
     await cred.user.getIdToken(true); // the first token was made before the name was saved
-    if (name) document.getElementById('user-name').textContent = `👋 ${name}`;
+    if (name) document.getElementById('user-name').textContent = name;
     closeModalDirect();
-    showToast('🎉', `Welcome, ${name}!`, '#4ade80');
+    showToast(`Welcome, ${name}!`, '#4ade80');
   } catch(e) {
     document.getElementById('auth-error').textContent = e.message;
   }
@@ -152,7 +134,7 @@ window.loginGoogle = async function() {
   try {
     await signInWithPopup(auth, provider);
     closeModalDirect();
-    showToast('✅', 'Logged in with Google!', '#4ade80');
+    showToast('Logged in with Google!', '#4ade80');
   } catch(e) {
     document.getElementById('auth-error').textContent = e.message;
   }
@@ -160,7 +142,7 @@ window.loginGoogle = async function() {
 
 window.logoutUser = async function() {
   await signOut(auth);
-  showToast('👋', 'Logged out.', '#a09fc0');
+  showToast('Logged out.', '#a09fc0');
 };
 
 // ── FILE HANDLING ─────────────────────────────────────────────
@@ -171,15 +153,14 @@ window.dropFile  = e  => { e.preventDefault(); window.dragLeave(); handleFiles(e
 window.handleFiles = function(files) {
   if (!files.length) return;
   selectedFile = files[0];
-  document.getElementById('upload-icon').textContent = '✅';
   document.getElementById('upload-text').textContent  = `Selected: ${selectedFile.name}`;
-  showToast('📎', `${selectedFile.name} ready`, '#2dd4bf');
+  showToast(`${selectedFile.name} ready`, '#2dd4bf');
 };
 
 // ── UPLOAD NOTE ───────────────────────────────────────────────
 window.uploadNote = async function() {
   if (!currentUser) { openModal('signup'); return; }
-  if (!selectedFile) { showToast('⚠️', 'Please select a file', '#fbbf24'); return; }
+  if (!selectedFile) { showToast('Please select a file', '#fbbf24'); return; }
 
   const title   = document.getElementById('note-title').value.trim();
   const subject = document.getElementById('note-subject').value;
@@ -190,9 +171,9 @@ window.uploadNote = async function() {
   const tagsRaw = document.getElementById('note-tags').value.trim();
   const tags    = tagsRaw ? tagsRaw.split(',').map(t => t.trim()).filter(Boolean) : [];
 
-  if (!title)   { showToast('⚠️', 'Please enter a title', '#fbbf24'); return; }
-  if (!subject) { showToast('⚠️', 'Please select a subject', '#fbbf24'); return; }
-  if (!topic)   { showToast('⚠️', 'Please enter a topic', '#fbbf24'); return; }
+  if (!title)   { showToast('Please enter a title', '#fbbf24'); return; }
+  if (!subject) { showToast('Please select a subject', '#fbbf24'); return; }
+  if (!topic)   { showToast('Please enter a topic', '#fbbf24'); return; }
 
   const btn = document.getElementById('publish-btn');
   btn.textContent = 'Uploading...';
@@ -209,14 +190,13 @@ window.uploadNote = async function() {
       university: uni, semester: sem, description: desc, tags
     } });
 
-    showToast('🎉', 'Notes published! Everyone can find them now.', '#4ade80');
+    showToast('Notes published! Everyone can find them now.', '#4ade80');
 
     // Reset form
     ['note-title','note-topic','note-university','note-desc','note-tags'].forEach(id => document.getElementById(id).value = '');
     document.getElementById('note-subject').value  = '';
     document.getElementById('note-semester').value = '';
-    document.getElementById('upload-icon').textContent = '📤';
-    document.getElementById('upload-text').textContent = 'Drag & drop file here, or click to browse';
+    document.getElementById('upload-text').textContent = 'Drop a file here, or tap to choose one';
     document.getElementById('file-input').value = '';
     selectedFile = null;
 
@@ -224,10 +204,10 @@ window.uploadNote = async function() {
 
   } catch(err) {
     console.error(err);
-    showToast('❌', 'Upload failed: ' + err.message, '#fb7185');
+    showToast('Upload failed: ' + err.message, '#fb7185');
   }
 
-  btn.textContent = 'Publish Notes';
+  btn.textContent = 'Publish notes';
   btn.disabled = false;
 };
 
@@ -292,74 +272,54 @@ async function loadLeaderboard() {
     data = await api('/leaderboard');
   } catch(e) {
     console.error(e);
-    const failed = [{ name:'Could not load', sub:'Please try again later.', score:'', color:'#6b6a8a', init:'?' }];
-    renderLeaderboard(failed, 'uploaders-list');
-    renderLeaderboard(failed, 'helpful-list');
+    renderLeaderboard([], 'uploaders-list', 'Could not load. Please try again later.');
+    renderLeaderboard([], 'helpful-list', 'Could not load. Please try again later.');
     return;
   }
 
-  const topUploaders = data.uploaders.map((u, i) => ({
-    name: u.name, sub: `${u.uploads} upload${u.uploads!==1?'s':''}`,
-    score: `${u.uploads}📤`, color: ['#7c6ff7','#2dd4bf','#fb7185','#fbbf24'][i],
-    init: u.name.slice(0,2).toUpperCase()
-  }));
-  const topNotes = data.notes.map((n, i) => ({
-    name: n.title, sub: `${n.subject} · ${n.downloads} downloads`,
-    score: `${n.downloads}⬇`, color: ['#4ade80','#7c6ff7','#f97316','#2dd4bf'][i],
-    init: '📄'
-  }));
-
-  renderLeaderboard(
-    topUploaders.length ? topUploaders : [{ name:'No uploads yet', sub:'Be the first!', score:'', color:'#6b6a8a', init:'?' }],
-    'uploaders-list'
-  );
-  renderLeaderboard(
-    topNotes.length ? topNotes : [{ name:'No notes yet', sub:'Upload the first one!', score:'', color:'#6b6a8a', init:'?' }],
-    'helpful-list'
-  );
+  renderLeaderboard(data.uploaders.map(u => ({ name: u.name, sub: plural(u.uploads, 'note') })), 'uploaders-list', 'Nobody has uploaded yet. Be the first.');
+  renderLeaderboard(data.notes.map(n => ({ name: n.title, sub: plural(n.downloads, 'download') })), 'helpful-list', 'Notes show up here once they are uploaded.');
 }
 
-function renderLeaderboard(list, containerId) {
-  document.getElementById(containerId).innerHTML = list.map((u,i) => `
-    <div class="contributor-row">
-      <div class="contributor-rank ${i===0?'rank-1':i===1?'rank-2':i===2?'rank-3':''}">${i===0?'🥇':i===1?'🥈':i===2?'🥉':i+1}</div>
-      <div class="avatar" style="background:${u.color}22;color:${u.color}">${esc(u.init)}</div>
-      <div class="contributor-info">
-        <div class="contributor-name">${esc(u.name)}</div>
-        <div class="contributor-sub">${esc(u.sub)}</div>
-      </div>
-      <div class="contributor-score">${u.score}</div>
-    </div>`).join('');
+function plural(count, word) {
+  return `${count.toLocaleString()} ${word}${count === 1 ? '' : 's'}`;
+}
+
+function renderLeaderboard(list, containerId, emptyText) {
+  document.getElementById(containerId).innerHTML = list.length
+    ? list.map(item => `<li><span class="rank-name">${esc(item.name)}</span><span class="rank-sub">${esc(item.sub)}</span></li>`).join('')
+    : `<li class="none">${esc(emptyText)}</li>`;
 }
 
 // ── FILTER & SORT ─────────────────────────────────────────────
+function fileKind(mime) {
+  return mime === 'application/pdf' ? 'PDF' : mime.startsWith('image/') ? 'Image' : 'Text';
+}
+
 function renderNotes() {
   document.getElementById('notes-grid').innerHTML = shownNotes.map(n => {
-    const type = n.mime === 'application/pdf' ? 'pdf' : n.mime.startsWith('image/') ? 'img' : 'text';
     const mine = currentUser?.uid === n.authorId;
     return `
-    <div class="note-card">
-      <div class="note-header">
-        <span class="note-type type-${type}">${type==='pdf'?'PDF':type==='img'?'Image':'Text'}</span>
-        <div class="note-actions">
-          ${mine
-            ? `<button class="icon-btn" onclick="deleteNote('${n.id}',event)" title="Delete">🗑️</button>`
-            : `<button class="icon-btn" onclick="rateNote('${n.id}',event)" title="Rate">⭐</button>`}
-          <button class="icon-btn ${n.saved?'on':''}" onclick="toggleSave('${n.id}',event)" title="${n.saved?'Remove from saved':'Save for later'}">🔖</button>
-          <button class="icon-btn" onclick="downloadNote('${n.id}',event)" title="Download">⬇️</button>
-        </div>
+    <article class="note-card" data-subject="${esc(n.subject)}">
+      <button class="note-cover" onclick="openNote('${n.id}')">
+        <span class="note-label">
+          <span class="note-title hand">${esc(n.title)}</span>
+          <span class="note-line"><b>Subject</b>${esc(n.subject)}</span>
+          <span class="note-line"><b>Topic</b>${esc(n.topic)}</span>
+          <span class="note-line"><b>By</b>${esc(n.author)}</span>
+          ${n.university ? `<span class="note-line"><b>College</b>${esc(n.university)}</span>` : ''}
+        </span>
+      </button>
+      <div class="note-facts">
+        <span>${n.ratingCount ? `<span class="stars" aria-hidden="true">★</span> ${n.stars.toFixed(1)}` : 'Not rated yet'}</span>
+        <span>${fileKind(n.mime)}, ${plural(n.downloads, 'download')}</span>
       </div>
-      <button class="note-title note-open" onclick="openNote('${n.id}')">${esc(n.title)}</button>
-      <div class="note-meta">${[n.author, n.university, n.semester, n.topic].filter(Boolean).map(esc).join(' · ')}</div>
-      ${n.tags.length ? `<div class="note-tags">${n.tags.map(t=>`<span class="tag">${esc(t)}</span>`).join('')}</div>` : ''}
-      <div class="note-footer">
-        <div>
-          <span class="stars">${'★'.repeat(Math.round(n.stars))}${'☆'.repeat(5-Math.round(n.stars))}</span>
-          <span class="star-count">${n.ratingCount ? n.stars.toFixed(1) : 'No ratings'}</span>
-        </div>
-        <div class="downloads">⬇ ${n.downloads.toLocaleString()}</div>
+      <div class="note-actions">
+        <button class="link-btn" onclick="downloadNote('${n.id}',event)">Download</button>
+        <button class="link-btn" onclick="toggleSave('${n.id}',event)">${n.saved ? 'Unsave' : 'Save'}</button>
+        ${mine ? `<button class="link-btn danger" onclick="deleteNote('${n.id}',event)">Delete</button>` : ''}
       </div>
-    </div>`;
+    </article>`;
   }).join('');
 }
 
@@ -367,6 +327,18 @@ let searchTimer;
 window.filterNotes = function() {
   clearTimeout(searchTimer);
   searchTimer = setTimeout(loadNotes, 250); // wait for a pause in typing
+};
+
+window.searchFromHero = function(e) {
+  e.preventDefault();
+  document.getElementById('main-search').value = document.getElementById('hero-search').value;
+  loadNotes();
+  document.getElementById('search').scrollIntoView();
+};
+
+window.browseSubject = function(subject) {
+  filterBySubject(document.querySelector(`.filter-chip[data-filter="${subject}"]`), subject);
+  document.getElementById('search').scrollIntoView();
 };
 
 window.filterBySubject = function(el, subj) {
@@ -392,60 +364,60 @@ window.downloadNote = async function(id, e) {
   try {
     const { url } = await api(`/notes/${id}/download`, { method: 'POST' });
     if (tab) { tab.opener = null; tab.location = url; } else window.location = url;
-    showToast('⬇️', 'Download started!', '#4ade80');
+    showToast('Download started!', '#4ade80');
     refreshAll();
   } catch(err) {
     tab?.close();
-    showToast('❌', err.message, '#fb7185');
+    showToast(err.message, '#fb7185');
   }
 };
 
 // ── RATING ────────────────────────────────────────────────────
-window.rateNote = async function(id, e) {
-  e.stopPropagation();
-  if (!currentUser) { showToast('⚠️', 'Login to rate notes', '#fbbf24'); return; }
-  const answer = prompt('Rate this note (1 to 5):');
-  if (answer === null) return;
-  const stars = Number(answer);
-  if (!Number.isInteger(stars) || stars < 1 || stars > 5) { showToast('⚠️', 'Enter a whole number from 1 to 5', '#fbbf24'); return; }
+window.rateNote = async function(id, stars) {
+  if (!currentUser) { openModal('login'); return; }
   try {
     await api(`/notes/${id}/rating`, { method: 'PUT', body: { stars } });
-    showToast('⭐', `Rated ${stars}/5 — thanks!`, '#fbbf24');
+    showToast(`You rated this ${stars} out of 5.`, '#fbbf24');
+    openNote(id);
     loadNotes();
-  } catch(err) { showToast('❌', err.message, '#fb7185'); }
+  } catch(err) { showToast(err.message, '#fb7185'); }
 };
 
 // ── SAVE FOR LATER ────────────────────────────────────────────
 window.toggleSave = async function(id, e) {
   e.stopPropagation();
-  if (!currentUser) { showToast('⚠️', 'Login to save notes', '#fbbf24'); return; }
+  if (!currentUser) { showToast('Log in to save notes', '#fbbf24'); return; }
   const note = shownNotes.find(n => n.id === id);
   try {
     await api(`/notes/${id}/save`, { method: note.saved ? 'DELETE' : 'PUT' });
-    showToast('🔖', note.saved ? 'Removed from saved.' : 'Saved for later!', '#2dd4bf');
+    showToast(note.saved ? 'Removed from saved.' : 'Saved for later!', '#2dd4bf');
     loadNotes();
-  } catch(err) { showToast('❌', err.message, '#fb7185'); }
+  } catch(err) { showToast(err.message, '#fb7185'); }
 };
 
 // ── NOTE DETAILS ──────────────────────────────────────────────
 window.openNote = async function(id) {
   let n;
   try { n = await api(`/notes/${encodeURIComponent(id)}`); }
-  catch(err) { showToast('❌', err.message, '#fb7185'); return; }
+  catch(err) { showToast(err.message, '#fb7185'); return; }
 
-  const facts = [n.author, n.subject, n.topic, n.university, n.semester,
-    new Date(n.createdAt).toLocaleDateString()].filter(Boolean);
+  const facts = [
+    ['Subject', n.subject], ['Topic', n.topic], ['By', n.author], ['College', n.university], ['Semester', n.semester],
+    ['Shared', new Date(n.createdAt).toLocaleDateString(undefined, { dateStyle: 'medium' })],
+    ['File', `${fileKind(n.mime)}, ${plural(n.downloads, 'download')}`],
+    ['Rating', n.ratingCount ? `${n.stars.toFixed(1)} out of 5, from ${plural(n.ratingCount, 'student')}` : 'Not rated yet'],
+    ['Tags', n.tags.join(', ')],
+  ].filter(([, value]) => value);
+  const mine = currentUser?.uid === n.authorId;
   document.getElementById('modal-body').innerHTML = `
-    <div class="modal-title" style="padding-right:30px;overflow-wrap:anywhere">${esc(n.title)}</div>
-    <div class="modal-sub">${facts.map(esc).join(' · ')}</div>
-    ${n.tags.length ? `<div class="note-tags">${n.tags.map(t=>`<span class="tag">${esc(t)}</span>`).join('')}</div>` : ''}
-    <div class="detail-desc">${esc(n.description || 'No description.')}</div>
-    <div class="modal-sub" style="margin:0">
-      ${n.ratingCount ? `⭐ ${n.stars.toFixed(1)} from ${n.ratingCount} rating${n.ratingCount!==1?'s':''}` : 'No ratings yet'} · ⬇ ${n.downloads.toLocaleString()}
-    </div>
+    <div class="modal-title hand">${esc(n.title)}</div>
+    ${n.description ? `<div class="detail-desc">${esc(n.description)}</div>` : ''}
+    <dl class="detail-facts">${facts.map(([label, value]) => `<dt>${label}</dt><dd>${esc(value)}</dd>`).join('')}</dl>
+    ${mine ? '' : `<div class="rate-row"><span>Rate these notes</span>${[1,2,3,4,5].map(i =>
+      `<button onclick="rateNote('${n.id}',${i})" aria-label="${i} out of 5">★</button>`).join('')}</div>`}
     <div class="detail-actions">
       <button class="btn btn-primary" onclick="downloadNote('${n.id}',event)">Download</button>
-      <button class="btn btn-ghost" id="detail-ask">Ask AI about this topic</button>
+      <button class="btn btn-ghost" id="detail-ask">Ask a doubt about this</button>
       <button class="btn btn-ghost" id="detail-link">Copy link</button>
     </div>`;
   document.getElementById('detail-ask').addEventListener('click', () => {
@@ -460,8 +432,8 @@ window.openNote = async function(id) {
   });
   document.getElementById('detail-link').addEventListener('click', async () => {
     const link = `${location.origin}/?note=${n.id}`;
-    try { await navigator.clipboard.writeText(link); showToast('🔗', 'Link copied!', '#2dd4bf'); }
-    catch { showToast('🔗', link, '#2dd4bf'); }
+    try { await navigator.clipboard.writeText(link); showToast('Link copied!', '#2dd4bf'); }
+    catch { showToast(link, '#2dd4bf'); }
   });
   document.getElementById('auth-modal').classList.add('open');
 };
@@ -500,12 +472,12 @@ window.askDoubt = async function(e) {
     reply.textContent = answer;
     asked.scrollIntoView({ block: 'nearest' });
     history.push({ role: 'student', text: question }, { role: 'helper', text: answer });
-    if (left <= 5) showToast('💡', `${left} question${left!==1?'s':''} left today`, '#fbbf24');
+    if (left <= 5) showToast(`${left} question${left!==1?'s':''} left today`, '#fbbf24');
   } catch(err) {
     asked.remove();
     reply.remove();
     input.value = question;
-    showToast('❌', err.message, '#fb7185');
+    showToast(err.message, '#fb7185');
   } finally {
     btn.disabled = false;
   }
@@ -517,40 +489,35 @@ window.deleteNote = async function(id, e) {
   if (!confirm('Delete this note? This cannot be undone.')) return;
   try {
     await api(`/notes/${id}`, { method: 'DELETE' });
-    showToast('🗑️', 'Note deleted.', '#a09fc0');
+    showToast('Note deleted.', '#a09fc0');
     refreshAll();
-  } catch(err) { showToast('❌', err.message, '#fb7185'); }
+  } catch(err) { showToast(err.message, '#fb7185'); }
 };
 
 // ── DARK MODE ─────────────────────────────────────────────────
+function setTheme(theme) {
+  document.documentElement.dataset.theme = theme;
+  document.querySelectorAll('.dark-toggle').forEach(b => { b.textContent = theme === 'board' ? 'Paper' : 'Blackboard'; });
+}
 window.toggleDark = function() {
-  isDark = !isDark;
-  const r = document.documentElement;
-  if (!isDark) {
-    r.style.setProperty('--bg','#f8f7ff'); r.style.setProperty('--surface','#ffffff');
-    r.style.setProperty('--surface2','#f0effe'); r.style.setProperty('--surface3','#e4e1fd');
-    r.style.setProperty('--text','#1a1830'); r.style.setProperty('--text2','#4a4780');
-    r.style.setProperty('--text3','#8b88b0');
-    document.querySelector('.dark-toggle').textContent = '🌙 Dark';
-  } else {
-    r.style.setProperty('--bg','#0a0a0f'); r.style.setProperty('--surface','#12121a');
-    r.style.setProperty('--surface2','#1a1a26'); r.style.setProperty('--surface3','#22223a');
-    r.style.setProperty('--text','#f0effe'); r.style.setProperty('--text2','#a09fc0');
-    r.style.setProperty('--text3','#6b6a8a');
-    document.querySelector('.dark-toggle').textContent = '☀️ Light';
-  }
+  const theme = document.documentElement.dataset.theme === 'board' ? 'paper' : 'board';
+  localStorage.setItem('theme', theme);
+  setTheme(theme);
 };
+setTheme(document.documentElement.dataset.theme);
 
 // ── TOAST ─────────────────────────────────────────────────────
-window.showToast = function(emoji, msg, color) {
+window.showToast = function(msg, color) {
   const t = document.getElementById('toast');
-  document.getElementById('toast-msg').textContent      = `${emoji} ${msg}`;
+  document.getElementById('toast-msg').textContent      = msg;
   document.getElementById('toast-dot').style.background = color;
   t.classList.add('show');
   setTimeout(() => t.classList.remove('show'), 3200);
 };
 
 // ── MODAL ─────────────────────────────────────────────────────
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModalDirect(); });
+
 window.closeModal = function(e) {
   if (e.target.id === 'auth-modal') document.getElementById('auth-modal').classList.remove('open');
 };
@@ -566,12 +533,6 @@ function animateCount(id, target) {
     if (cur >= target) clearInterval(t);
   }, 20);
 }
-
-// ── SCROLL REVEAL ─────────────────────────────────────────────
-const obs = new IntersectionObserver(entries => {
-  entries.forEach(e => { if (e.isIntersecting) e.target.classList.add('visible'); });
-}, { threshold: 0.1 });
-document.querySelectorAll('.reveal').forEach(el => obs.observe(el));
 
 // ── INIT ──────────────────────────────────────────────────────
 // Notes load once Firebase says who is logged in (see AUTH STATE).

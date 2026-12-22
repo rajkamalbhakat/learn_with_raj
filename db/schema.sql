@@ -7,6 +7,9 @@ create table if not exists users (
   created_at timestamptz not null default now()
 );
 
+-- Set while the site owner has blocked this person.
+alter table users add column if not exists blocked_at timestamptz;
+
 -- A file someone has started uploading but not published yet.
 create table if not exists uploads (
   id         uuid primary key default gen_random_uuid(),
@@ -38,6 +41,8 @@ create table if not exists notes (
 );
 -- The 11-character id of a YouTube video that explains the note, or empty.
 alter table notes add column if not exists video_id text not null default '';
+-- Set while the site owner keeps the note at the top of the site.
+alter table notes add column if not exists pinned_at timestamptz;
 create index if not exists notes_created_idx on notes (created_at desc);
 create index if not exists notes_subject_idx on notes (subject);
 create index if not exists notes_author_idx on notes (author_id);

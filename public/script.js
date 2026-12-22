@@ -3,25 +3,14 @@
 //  Login: Firebase Auth  |  Notes, ratings and files: our API (/api)
 // ============================================================
 
-import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js";
-import { getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, updateProfile } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js";
+import { createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, updateProfile } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js";
+import { api, auth, esc, plural, showToast } from "./shared.js";
 
-// ── FIREBASE CONFIG ──────────────────────────────────────────
-const firebaseConfig = {
-  apiKey: "AIzaSyD-4w7oCyJHn0n3E_SH2VPqTaIn93rqQ18",
-  authDomain: "learnwithraj-e1406.firebaseapp.com",
-  projectId: "learnwithraj-e1406",
-  messagingSenderId: "1012081771442",
-  appId: "1:1012081771442:web:bfe4c85ce8e4114b2d9aab"
-};
-
-// ── INIT ─────────────────────────────────────────────────────
-const app      = initializeApp(firebaseConfig);
-const auth     = getAuth(app);
 const provider = new GoogleAuthProvider();
 
 // ── STATE ─────────────────────────────────────────────────────
 let currentUser    = null;
+let isAdmin        = false; // only decides which buttons show: the server checks every request
 let shownNotes     = [];
 let currentPage    = 1;
 let latestRequest  = 0;
@@ -31,23 +20,6 @@ let currentSort    = 'newest';
 let currentView    = '';
 let askHistory     = [];
 let askNote        = null;
-
-// ── API ───────────────────────────────────────────────────────
-async function api(path, { method = 'GET', body } = {}) {
-  const headers = {};
-  if (body) headers['Content-Type'] = 'application/json';
-  if (currentUser) headers.Authorization = `Bearer ${await currentUser.getIdToken()}`;
-  const res  = await fetch(`/api${path}`, { method, headers, body: body && JSON.stringify(body), signal: AbortSignal.timeout(45_000) })
-    .catch(err => { throw new Error(err.name === 'TimeoutError' ? 'That took too long. Please try again.' : 'Could not reach the server. Check your internet and try again.'); });
-  const data = await res.json().catch(() => null);
-  if (!res.ok) throw new Error(data?.error || 'The server did not respond. Please try again.');
-  return data;
-}
-
-// Everything students type goes through this before it is put into the page.
-function esc(value) {
-  return String(value ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[c]);
-}
 
 // ── AUTH STATE ────────────────────────────────────────────────
 onAuthStateChanged(auth, user => {
@@ -70,7 +42,26 @@ onAuthStateChanged(auth, user => {
   askHistory = [];
   document.getElementById('ask-log').replaceChildren();
   refreshAll(); // also the first load of the page
+  loadMe();
 });
+
+async function loadMe() {
+  const user = currentUser;
+  showAdmin(false, 20);
+  if (!user) return;
+  try {
+    const me = await api('/me');
+    if (user === currentUser) showAdmin(me.admin, me.questionsPerDay);
+  } catch(e) { console.error(e); }
+}
+
+function showAdmin(admin, questionsPerDay) {
+  const changed = admin !== isAdmin;
+  isAdmin = admin;
+  document.getElementById('admin-link').style.display = admin ? '' : 'none';
+  document.getElementById('ask-limit').textContent    = questionsPerDay;
+  if (changed) renderNotes();
+}
 
 // ── AUTH MODAL ────────────────────────────────────────────────
 window.openModal = function(type) {
@@ -140,6 +131,7 @@ window.signupEmail = async function() {
     const cred = await createUserWithEmailAndPassword(auth, email, pass);
     await updateProfile(cred.user, { displayName: name });
     await cred.user.getIdToken(true); // the first token was made before the name was saved
+    loadMe(); // saves the name
     closeModalDirect();
     showToast(`Welcome, ${name}!`, '#4ade80');
   } catch(e) {
@@ -299,10 +291,6 @@ async function loadLeaderboard() {
   renderLeaderboard(data.notes.map(n => ({ name: n.title, sub: plural(n.downloads, 'download') })), 'helpful-list', 'Notes show up here once they are uploaded.');
 }
 
-function plural(count, word) {
-  return `${count.toLocaleString()} ${word}${count === 1 ? '' : 's'}`;
-}
-
 function renderLeaderboard(list, containerId, emptyText) {
   document.getElementById(containerId).innerHTML = list.length
     ? list.map(item => `<li><span class="rank-name">${esc(item.name)}</span><span class="rank-sub">${esc(item.sub)}</span></li>`).join('')
@@ -321,6 +309,7 @@ function renderNotes() {
     <article class="note-card" data-subject="${esc(n.subject)}">
       <button class="note-cover" onclick="openNote('${n.id}')">
         <span class="note-label">
+          ${n.pinned ? '<span class="note-pin">Pinned</span>' : ''}
           <span class="note-title hand">${esc(n.title)}</span>
           <span class="note-line"><b>Subject</b>${esc(n.subject)}</span>
           <span class="note-line"><b>Topic</b>${esc(n.topic)}</span>
@@ -336,7 +325,7 @@ function renderNotes() {
         ${n.videoId ? `<button class="link-btn" aria-label="Watch the video" onclick="openNote('${n.id}')">Video</button>` : ''}
         <button class="link-btn" onclick="downloadNote('${n.id}',event)">Download</button>
         <button class="link-btn" onclick="toggleSave('${n.id}',event)">${n.saved ? 'Unsave' : 'Save'}</button>
-        ${mine ? `<button class="link-btn danger" onclick="deleteNote('${n.id}',event)">Delete</button>` : ''}
+        ${mine || isAdmin ? `<button class="link-btn danger" onclick="deleteNote('${n.id}',event)">Delete</button>` : ''}
       </div>
     </article>`;
   }).join('');
@@ -519,33 +508,14 @@ window.askDoubt = async function(e) {
 // ── DELETE ────────────────────────────────────────────────────
 window.deleteNote = async function(id, e) {
   e.stopPropagation();
-  if (!confirm('Delete this note? This cannot be undone.')) return;
+  const note   = shownNotes.find(n => n.id === id);
+  const others = note && note.authorId !== currentUser?.uid;
+  if (!confirm(`Delete ${others ? `"${note.title}" by ${note.author}` : 'this note'}? This cannot be undone.`)) return;
   try {
     await api(`/notes/${id}`, { method: 'DELETE' });
     showToast('Note deleted.', '#a09fc0');
     refreshAll();
   } catch(err) { showToast(err.message, '#fb7185'); }
-};
-
-// ── DARK MODE ─────────────────────────────────────────────────
-function setTheme(theme) {
-  document.documentElement.dataset.theme = theme;
-  document.querySelectorAll('.dark-toggle').forEach(b => { b.textContent = theme === 'board' ? 'Paper' : 'Blackboard'; });
-}
-window.toggleDark = function() {
-  const theme = document.documentElement.dataset.theme === 'board' ? 'paper' : 'board';
-  localStorage.setItem('theme', theme);
-  setTheme(theme);
-};
-setTheme(document.documentElement.dataset.theme);
-
-// ── TOAST ─────────────────────────────────────────────────────
-window.showToast = function(msg, color) {
-  const t = document.getElementById('toast');
-  document.getElementById('toast-msg').textContent      = msg;
-  document.getElementById('toast-dot').style.background = color;
-  t.classList.add('show');
-  setTimeout(() => t.classList.remove('show'), 3200);
 };
 
 // ── MODAL ─────────────────────────────────────────────────────

@@ -22,7 +22,7 @@ before(async () => {
   db = process.env.TEST_DATABASE_URL ? connectPostgres(process.env.TEST_DATABASE_URL) : await connectLocal();
   await applySchema(db);
   await applySchema(db); // deploys run it again and again
-  const app = createApp({ db, files: localFiles(dir), verifyToken: firebaseVerifier(PROJECT, createLocalJWKSet({ keys: [jwk] })), askAi: input => askAi(input) });
+  const app = createApp({ db, files: localFiles(dir), verifyToken: firebaseVerifier(PROJECT, createLocalJWKSet({ keys: [jwk] })), askAi: input => askAi(input), adminEmail: 'owner@example.com' });
   server = await new Promise(resolve => { const s = app.listen(0, () => resolve(s)); });
   base = `http://localhost:${server.address().port}`;
 });
@@ -33,8 +33,8 @@ after(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-function token(id, { name, key = keys.privateKey, audience = PROJECT, expires = '1h' } = {}) {
-  return new SignJWT({ name, email: `${id}@example.com` }).setProtectedHeader({ alg: 'RS256', kid: 'test' })
+function token(id, { name, email = `${id}@example.com`, verified = true, key = keys.privateKey, audience = PROJECT, expires = '1h' } = {}) {
+  return new SignJWT({ name, email, email_verified: verified }).setProtectedHeader({ alg: 'RS256', kid: 'test' })
     .setSubject(id).setIssuer(`https://securetoken.google.com/${PROJECT}`).setAudience(audience)
     .setIssuedAt().setExpirationTime(expires).sign(key);
 }
@@ -233,4 +233,91 @@ test('the AI helper needs a login, sees the note, and has a daily limit', async 
   assert.equal(rest.filter(r => r.status === 200).length, 19); // the failed question was given back
   assert.equal(rest.filter(r => r.status === 429).length, 3);
   assert.equal((await call('POST', '/api/ask', { as: 'c', body: { question: 'Why?' } })).status, 200);
+});
+
+test('only the verified owner gets past the admin check', async () => {
+  const { id } = await publish('a');
+  const routes = [['GET', '/api/admin/stats'], ['GET', '/api/admin/users'], ['PUT', '/api/admin/users/a/block'], ['DELETE', '/api/admin/users/a/block'],
+    ['PUT', `/api/admin/notes/${id}/pin`], ['DELETE', `/api/admin/notes/${id}/pin`], ['GET', '/API/Admin/stats']];
+  const unverified = await token('fake', { email: 'owner@example.com', verified: false });
+  const forged = await token('fake', { email: 'owner@example.com', key: otherKeys.privateKey });
+  for (const [method, url] of routes) {
+    assert.equal((await call(method, url)).status, 401, url);
+    assert.equal((await call(method, url, { as: 'b' })).status, 403, url);
+    assert.equal((await call(method, url, { auth: unverified })).status, 403, url);
+    assert.equal((await call(method, url, { auth: forged })).status, 401, url);
+    assert.ok((await call(method, url, { as: 'owner' })).status < 300, url);
+  }
+  assert.equal((await call('DELETE', `/api/notes/${id}`, { auth: unverified })).status, 403);
+  assert.deepEqual((await call('GET', '/api/me', { as: 'b' })).body, { admin: false, blocked: false, questionsPerDay: 20 });
+  assert.deepEqual((await call('GET', '/api/me', { as: 'owner' })).body, { admin: true, blocked: false, questionsPerDay: 100 });
+});
+
+test('nobody is the owner when no owner is set', async () => {
+  const app = createApp({ db, files: localFiles(dir), verifyToken: async () => ({ id: 'x', name: 'X', email: '' }) });
+  const other = await new Promise(resolve => { const s = app.listen(0, () => resolve(s)); });
+  try {
+    const res = await fetch(`http://localhost:${other.address().port}/api/admin/stats`, { headers: { Authorization: 'Bearer x' } });
+    assert.equal(res.status, 403);
+  } finally { other.close(); }
+});
+
+test('the owner can delete any note, and its file goes too', async () => {
+  const before = (await readdir(dir)).length;
+  const { id } = await publish('a');
+  assert.equal((await call('DELETE', `/api/notes/${id}`, { as: 'owner' })).status, 204);
+  assert.equal((await call('GET', `/api/notes/${id}`)).status, 404);
+  assert.equal((await readdir(dir)).length, before);
+});
+
+test('pinned notes lead the normal list only', async () => {
+  const first = await publish('a', { title: 'First' });
+  await publish('a', { title: 'Second' });
+  const third = await publish('b', { title: 'Third' });
+  const titles = async (qs = '', as) => (await call('GET', `/api/notes?${qs}`, { as })).body.notes.map(n => n.title);
+  await call('POST', `/api/notes/${third.id}/download`);
+  assert.equal((await call('PUT', `/api/admin/notes/${first.id}/pin`, { as: 'owner' })).status, 204);
+  assert.deepEqual(await titles(), ['First', 'Third', 'Second']);
+  assert.deepEqual(await titles('sort=downloads'), ['Third', 'Second', 'First']);
+  assert.deepEqual(await titles('view=mine', 'a'), ['Second', 'First']);
+  assert.deepEqual(await titles('author=b'), ['Third']);
+  assert.equal((await call('GET', `/api/notes/${first.id}`)).body.pinned, true);
+  await call('DELETE', `/api/admin/notes/${first.id}/pin`, { as: 'owner' });
+  assert.deepEqual(await titles(), ['Third', 'Second', 'First']);
+  assert.equal((await call('PUT', '/api/admin/notes/nope/pin', { as: 'owner' })).status, 404);
+});
+
+test('a blocked user can read but not change anything until unblocked', async () => {
+  const note = await publish('a');
+  const other = await publish('b');
+  const uploadId = await startUpload('b');
+  assert.equal((await call('PUT', '/api/admin/users/b/block', { as: 'owner' })).status, 204);
+  const attempts = [
+    ['POST', '/api/uploads', { fileName: 'a.txt', size: 1 }], ['POST', '/api/notes', { uploadId, title: 'T', subject: 'DSA', topic: 'T' }],
+    ['PUT', `/api/notes/${note.id}/rating`, { stars: 1 }], ['PUT', `/api/notes/${note.id}/save`], ['DELETE', `/api/notes/${other.id}`],
+    ['DELETE', `/api/notes/${note.id}/save`], ['POST', '/api/ask', { question: 'Why?' }],
+  ];
+  for (const [method, url, body] of attempts) assert.equal((await call(method, url, { as: 'b', body })).status, 403, url);
+  assert.equal((await call('GET', '/api/notes', { as: 'b' })).status, 200);
+  assert.equal((await call('GET', '/api/me', { as: 'b' })).body.blocked, true);
+  const { users } = (await call('GET', '/api/admin/users?q=B', { as: 'owner' })).body;
+  assert.deepEqual(users.map(u => [u.id, u.blocked, u.notes]), [['b', true, 1]]);
+
+  assert.equal((await call('DELETE', '/api/admin/users/b/block', { as: 'owner' })).status, 204);
+  assert.equal((await call('POST', '/api/uploads', { as: 'b', body: { fileName: 'a.txt', size: 1 } })).status, 201);
+  assert.equal((await call('PUT', '/api/admin/users/owner/block', { as: 'owner' })).status, 400);
+  assert.equal((await call('PUT', '/api/admin/users/nobody/block', { as: 'owner' })).status, 404);
+});
+
+test('the owner gets more AI questions, and the numbers add up', async () => {
+  askAi = async () => 'ok';
+  const { id } = await publish('a');
+  await call('POST', `/api/notes/${id}/download`);
+  const ask = as => call('POST', '/api/ask', { as, body: { question: 'Why?' } });
+  assert.equal((await ask('b')).body.left, 19);
+  for (let i = 0; i < 20; i++) await ask('owner');
+  assert.equal((await ask('owner')).body.left, 79);
+  await call('PUT', '/api/admin/users/b/block', { as: 'owner' });
+  assert.deepEqual((await call('GET', '/api/admin/stats', { as: 'owner' })).body,
+    { users: 3, blocked: 1, notes: 1, downloads: 1, questions: 22, questionsToday: 22 });
 });

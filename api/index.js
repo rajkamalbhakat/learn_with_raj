@@ -13,6 +13,7 @@ export default config.databaseUrl && config.hasBlobStore
       db: connectPostgres(config.databaseUrl),
       files: blobFiles(),
       verifyToken: firebaseVerifier(config.firebaseProjectId),
+      adminEmail: config.adminEmail,
       askAi: config.geminiKey ? geminiHelper(config.geminiKey, config.geminiModels) : null,
     })
   : (req, res) => {

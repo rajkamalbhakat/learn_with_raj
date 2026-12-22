@@ -93,6 +93,7 @@ export function listInput(query) {
     subject: one(query.subject),
     sort: one(query.sort),
     view: one(query.view),
+    author: one(query.author),
     page: Number.isInteger(page) && page >= 1 && page <= 10000 ? page : 1,
   };
 }

@@ -19,6 +19,7 @@ site.use(createApp({
   db,
   files: localFiles(at('.data/files')),
   verifyToken: firebaseVerifier(config.firebaseProjectId),
+  adminEmail: config.adminEmail,
   askAi: config.geminiKey ? geminiHelper(config.geminiKey, config.geminiModels) : null,
 }));
 

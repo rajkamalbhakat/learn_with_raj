@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex">
+  <title>Admin: Learn with Raj</title>
+  <script>document.documentElement.dataset.theme = localStorage.getItem('theme') || 'paper';</script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Anek+Devanagari:wght@400;600&family=Anek+Latin:wdth,wght@75..125,400..800&family=Kalam:wght@400;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+
+<nav>
+  <a class="nav-logo" href="/">Learn with Raj</a>
+  <div class="nav-links"><a href="/">Back to the site</a></div>
+  <div class="nav-actions"><button class="btn btn-ghost dark-toggle">Blackboard</button></div>
+</nav>
+
+<main class="section admin">
+  <h1>Admin</h1>
+  <p id="admin-message" aria-live="polite">Checking your login...</p>
+
+  <!-- The server sends this page's data only to the site owner. -->
+  <div id="admin-content" hidden>
+    <dl class="figures" id="figures"></dl>
+
+    <h2 id="notes-heading">Notes</h2>
+    <p class="section-sub">Pinned notes come first on the site.</p>
+    <div class="search-bar">
+      <input type="search" id="notes-search" aria-label="Search notes" placeholder="Search by title, topic, university or tag">
+    </div>
+    <p class="author-filter" id="author-filter" hidden><span id="author-name"></span><button class="link-btn" id="author-clear">Show all notes</button></p>
+    <div class="admin-list" id="notes-list"></div>
+    <button class="btn btn-ghost" id="notes-more" hidden>Load more</button>
+
+    <h2>Users</h2>
+    <p class="section-sub">A blocked user can still read and download notes, but cannot upload, rate, save, delete or ask the AI. Their notes stay until you delete them.</p>
+    <div class="search-bar">
+      <input type="search" id="users-search" aria-label="Search users" placeholder="Search by name">
+    </div>
+    <div class="admin-list" id="users-list"></div>
+    <button class="btn btn-ghost" id="users-more" hidden>Load more</button>
+  </div>
+</main>
+
+<div class="toast" id="toast" role="status">
+  <div class="toast-dot" id="toast-dot"></div>
+  <span id="toast-msg"></span>
+</div>
+
+<script type="module" src="/admin/admin.js"></script>
+</body>
+</html>

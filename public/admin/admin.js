@@ -32,7 +32,7 @@ async function loadFigures() {
   try {
     const s = await api('/admin/stats');
     $('figures').innerHTML = [
-      ['Users', s.users], ['Blocked users', s.blocked], ['Notes', s.notes], ['Downloads', s.downloads],
+      ['Users', s.users], ['Blocked users', s.blocked], ['Notes', s.notes], ['Reported notes', s.reported], ['Downloads', s.downloads],
       ['AI questions', s.questions], ['AI questions today', s.questionsToday],
     ].map(([label, value]) => `<div><dt>${label}</dt><dd>${value.toLocaleString()}</dd></div>`).join('');
   } catch(err) { showToast(err.message, '#fb7185'); }
@@ -64,29 +64,31 @@ function makeList(name, fetchPage, renderRow, emptyText) {
 
   more.addEventListener('click', () => load(page + 1));
   search.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(load, 250); });
-  box.addEventListener('click', async e => {
-    const button = e.target.closest('[data-action]');
-    if (!button) return;
-    const item = items.find(i => i.id === button.dataset.id);
-    button.disabled = true;
-    try { await actions[button.dataset.action](item); }
-    catch(err) { showToast(err.message, '#fb7185'); }
-    button.disabled = false;
-  });
+  box.addEventListener('click', e => runAction(e, items));
   return load;
+}
+
+async function runAction(e, items) {
+  const button = e.target.closest('[data-action]');
+  if (!button) return;
+  const item = items.find(i => i.id === button.dataset.id);
+  button.disabled = true;
+  try { await actions[button.dataset.action](item); }
+  catch(err) { showToast(err.message, '#fb7185'); }
+  button.disabled = false;
 }
 
 const date   = value => new Date(value).toLocaleDateString(undefined, { dateStyle: 'medium' });
 const action = (name, id, text, style = '') => `<button class="link-btn ${style}" data-action="${name}" data-id="${esc(id)}">${text}</button>`;
 
 const loadNotes = makeList('notes', async (q, page) => {
-  const data = await api(`/notes?${new URLSearchParams({ q, page, author: author?.id ?? '' })}`);
+  const data = await api(`/notes?${new URLSearchParams({ q, page, kind: 'all', author: author?.id ?? '' })}`);
   return { items: data.notes, hasMore: data.hasMore };
 }, n => `
   <div class="admin-row">
     <div class="admin-main">
       <b>${esc(n.title)}</b>
-      <span>${n.pinned ? 'Pinned. ' : ''}${esc(n.subject)}, by ${esc(n.author)}, ${date(n.createdAt)}, ${plural(n.downloads, 'download')}</span>
+      <span>${n.pinned ? 'Pinned. ' : ''}${n.kind === 'paper' ? `Paper ${n.examYear}. ` : ''}${esc(n.subject)}, by ${esc(n.author)}, ${date(n.createdAt)}, ${plural(n.downloads, 'download')}</span>
     </div>
     <div class="admin-actions">
     ${action('openNote', n.id, 'Open')}
@@ -111,8 +113,32 @@ const loadUsers = makeList('users', async (q, page) => {
     </div>
   </div>`, 'No users found.');
 
+const REASONS = { wrong: 'Wrong content', copied: 'Copied', unreadable: 'Cannot be read', other: 'Other' };
+let reported = [];
+
+async function loadReports() {
+  try {
+    reported = await api('/admin/reports');
+    $('reports-list').innerHTML = reported.map(n => `
+      <div class="admin-row">
+        <div class="admin-main">
+          <b>${esc(n.title)}</b>
+          <span>${esc(n.subject)}, by ${esc(n.author)}, ${plural(n.count, 'report')}</span>
+          ${n.reports.map(r => `<span><span class="flag">${REASONS[r.reason] ?? 'Other'}</span>${r.details ? `${esc(r.details)} ` : ''}(from ${esc(r.by)})</span>`).join('')}
+        </div>
+        <div class="admin-actions">
+        ${action('openNote', n.id, 'Open')}
+        ${action('keepNote', n.id, 'Keep')}
+        ${action('deleteNote', n.id, 'Delete', 'danger')}
+        </div>
+      </div>`).join('') || '<p class="empty">No reports. All good.</p>';
+  } catch(err) { showToast(err.message, '#fb7185'); }
+}
+$('reports-list').addEventListener('click', e => runAction(e, reported));
+
 function refresh() {
   loadFigures();
+  loadReports();
   loadNotes();
   loadUsers();
 }
@@ -138,6 +164,7 @@ const actions = {
   openNote:  n => { window.open(`/?note=${n.id}`, '_blank', 'noopener'); },
   pin:       n => change('PUT', `/admin/notes/${n.id}/pin`, 'Pinned to the top.'),
   unpin:     n => change('DELETE', `/admin/notes/${n.id}/pin`, 'Unpinned.'),
+  keepNote:  n => change('DELETE', `/admin/notes/${n.id}/reports`, 'Kept. Its reports are cleared.'),
   deleteNote: n => confirm(`Delete "${n.title}" by ${n.author}? This cannot be undone.`)
     && change('DELETE', `/notes/${n.id}`, 'Note deleted.'),
   showNotes: u => { showAuthor(u); $('notes-heading').scrollIntoView(); },

@@ -14,7 +14,7 @@ export default config.databaseUrl && config.hasBlobStore
       files: blobFiles(),
       verifyToken: firebaseVerifier(config.firebaseProjectId),
       adminEmail: config.adminEmail,
-      askAi: config.geminiKey ? geminiHelper(config.geminiKey, config.geminiModels) : null,
+      ai: config.geminiKey ? geminiHelper(config.geminiKey, config.geminiModels) : null,
     })
   : (req, res) => {
       res.status(503).json({ error: 'The database is not connected yet. See the setup steps in README.md.' });

@@ -20,7 +20,7 @@ site.use(createApp({
   files: localFiles(at('.data/files')),
   verifyToken: firebaseVerifier(config.firebaseProjectId),
   adminEmail: config.adminEmail,
-  askAi: config.geminiKey ? geminiHelper(config.geminiKey, config.geminiModels) : null,
+  ai: config.geminiKey ? geminiHelper(config.geminiKey, config.geminiModels) : null,
 }));
 
 const port = Number(process.env.PORT) || 3000;

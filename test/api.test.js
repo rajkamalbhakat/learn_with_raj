@@ -12,6 +12,8 @@ import { localFiles } from '../server/files.js';
 const PROJECT = 'test-project';
 let db, dir, server, base, keys, otherKeys;
 let askAi = async () => 'An answer';
+let summarise = async () => 'A summary';
+let makeQuiz = async () => [];
 
 before(async () => {
   keys = await generateKeyPair('RS256');
@@ -22,7 +24,7 @@ before(async () => {
   db = process.env.TEST_DATABASE_URL ? connectPostgres(process.env.TEST_DATABASE_URL) : await connectLocal();
   await applySchema(db);
   await applySchema(db); // deploys run it again and again
-  const app = createApp({ db, files: localFiles(dir), verifyToken: firebaseVerifier(PROJECT, createLocalJWKSet({ keys: [jwk] })), askAi: input => askAi(input), adminEmail: 'owner@example.com' });
+  const app = createApp({ db, files: localFiles(dir), verifyToken: firebaseVerifier(PROJECT, createLocalJWKSet({ keys: [jwk] })), ai: { answer: input => askAi(input), summary: input => summarise(input), quiz: input => makeQuiz(input) }, adminEmail: 'owner@example.com' });
   server = await new Promise(resolve => { const s = app.listen(0, () => resolve(s)); });
   base = `http://localhost:${server.address().port}`;
 });
@@ -340,5 +342,137 @@ test('the owner gets more AI questions, and the numbers add up', async () => {
   assert.equal((await ask('owner')).body.left, 79);
   await call('PUT', '/api/admin/users/b/block', { as: 'owner' });
   assert.deepEqual((await call('GET', '/api/admin/stats', { as: 'owner' })).body,
-    { users: 3, blocked: 1, notes: 1, downloads: 1, questions: 22, questionsToday: 22 });
+    { users: 3, blocked: 1, notes: 1, reported: 0, downloads: 1, questions: 22, questionsToday: 22 });
+});
+
+test('the AI helper reads the file of the note that is open', async () => {
+  const note = await publish('a');
+  let seen;
+  askAi = async input => { seen = input; return 'ok'; };
+  await call('POST', '/api/ask', { as: 'b', body: { question: 'Why?', noteId: note.id } });
+  assert.equal(seen.file.mime, 'text/plain');
+  assert.equal(seen.file.data.toString(), 'hello');
+  await call('POST', '/api/ask', { as: 'b', body: { question: 'Why?' } });
+  assert.ok(!seen.file);
+});
+
+test('a summary and a quiz are made once and shared, and only making them counts', async () => {
+  const { id } = await publish('a');
+  const quiz = [{ question: 'Q', options: ['1', '2', '3', '4'], answer: 2, explanation: 'E' }];
+  let made = 0;
+  summarise = async ({ file }) => { made++; return `About ${file.data}`; };
+  makeQuiz = async () => { made++; return quiz; };
+  assert.equal((await call('POST', `/api/notes/${id}/summary`)).status, 401);
+  assert.deepEqual((await call('POST', `/api/notes/${id}/summary`, { as: 'b' })).body, { summary: 'About hello', left: 19 });
+  assert.deepEqual((await call('POST', `/api/notes/${id}/summary`, { as: 'c' })).body, { summary: 'About hello' });
+  assert.deepEqual((await call('POST', `/api/notes/${id}/quiz`, { as: 'b' })).body, { quiz, left: 18 });
+  assert.deepEqual((await call('POST', `/api/notes/${id}/quiz`, { as: 'b' })).body, { quiz });
+  assert.equal(made, 2);
+  assert.equal((await call('POST', `/api/notes/${id}/quiz`, { as: 'b', body: { fresh: true } })).body.left, 17);
+  assert.equal(made, 3);
+
+  const other = await publish('a');
+  makeQuiz = async () => [];
+  assert.equal((await call('POST', `/api/notes/${other.id}/quiz`, { as: 'b' })).status, 422);
+  makeQuiz = async () => { throw new Error('down'); };
+  assert.equal((await call('POST', `/api/notes/${other.id}/quiz`, { as: 'b' })).status, 502);
+  makeQuiz = async () => quiz;
+  assert.equal((await call('POST', `/api/notes/${other.id}/quiz`, { as: 'b' })).body.left, 16); // both failures were given back
+});
+
+test('comments can be read by everyone and deleted by their writer or the owner', async () => {
+  const { id } = await publish('a');
+  const url = `/api/notes/${id}/comments`;
+  const list = async as => (await call('GET', url, { as })).body.comments;
+  assert.equal((await call('POST', url, { body: { text: 'Hi' } })).status, 401);
+  assert.equal((await call('POST', url, { as: 'b', body: { text: ' ' } })).status, 400);
+  assert.equal((await call('POST', url, { as: 'b', body: { text: 'Is page 2 right?' } })).status, 204);
+  assert.equal((await call('POST', url, { as: 'a', body: { text: 'Yes' } })).status, 204);
+  assert.deepEqual((await list('b')).map(c => [c.author, c.text, c.byUploader, c.mine]),
+    [['a', 'Yes', true, false], ['b', 'Is page 2 right?', false, true]]);
+  assert.equal((await call('GET', `/api/notes/${id}`)).body.commentCount, 2);
+
+  const [reply, question] = await list();
+  assert.equal((await call('DELETE', `/api/comments/${question.id}`, { as: 'c' })).status, 403);
+  assert.equal((await call('DELETE', `/api/comments/${question.id}`, { as: 'b' })).status, 204);
+  assert.equal((await call('DELETE', `/api/comments/${question.id}`, { as: 'b' })).status, 404);
+  assert.equal((await call('DELETE', `/api/comments/${reply.id}`, { as: 'owner' })).status, 204);
+  assert.deepEqual(await list(), []);
+});
+
+test('a request is answered by a note, and opens again when that note goes', async () => {
+  const ask = title => call('POST', '/api/requests', { as: 'a', body: { title, subject: 'OS' } });
+  const list = async as => (await call('GET', '/api/requests', { as })).body.requests;
+  assert.equal((await call('POST', '/api/requests', { body: { title: 'x' } })).status, 401);
+  assert.equal((await ask('')).status, 400);
+  await ask('Deadlocks');
+  await ask('Paging');
+  const deadlocks = (await list('a')).find(r => r.title === 'Deadlocks');
+  assert.equal(deadlocks.mine, true);
+  const note = await publish('b', { requestId: deadlocks.id });
+  assert.deepEqual((await list()).map(r => [r.title, r.noteId]), [['Paging', null], ['Deadlocks', note.id]]);
+  await publish('c', { requestId: deadlocks.id });
+  assert.equal((await list())[1].noteId, note.id); // the first answer stays
+  await call('DELETE', `/api/notes/${note.id}`, { as: 'b' });
+  assert.ok((await list()).every(r => r.noteId === null));
+
+  assert.equal((await call('DELETE', `/api/requests/${deadlocks.id}`, { as: 'b' })).status, 403);
+  assert.equal((await call('DELETE', `/api/requests/${deadlocks.id}`, { as: 'a' })).status, 204);
+  for (let i = 0; i < 4; i++) assert.equal((await ask(`R${i}`)).status, 204);
+  assert.equal((await ask('one too many')).status, 429);
+});
+
+test('previous year papers have their own list with a university and a year', async () => {
+  await publish('a', { title: 'A note' });
+  const paper = await publish('a', { kind: 'paper', title: '', topic: '', subject: 'DBMS', university: 'VTU', examYear: 2023 });
+  assert.equal(paper.title, 'DBMS question paper 2023');
+  await publish('b', { kind: 'paper', title: 'Newer', topic: '', subject: 'OS', university: 'vtu', examYear: 2024 });
+  await publish('b', { kind: 'paper', title: 'Other', topic: '', subject: 'OS', university: 'SPPU', examYear: 2022 });
+  const titles = async (qs, as) => (await call('GET', `/api/notes?${qs}`, { as })).body.notes.map(n => n.title);
+  assert.deepEqual(await titles(''), ['A note']);
+  assert.deepEqual(await titles('kind=paper&sort=year'), ['Newer', 'DBMS question paper 2023', 'Other']);
+  assert.deepEqual(await titles('kind=paper&sort=year&university=vtu'), ['Newer', 'DBMS question paper 2023']);
+  assert.deepEqual(await titles('kind=paper&university=VTU&subject=OS'), ['Newer']);
+  assert.deepEqual(await titles('view=mine', 'a'), ['DBMS question paper 2023', 'A note']);
+  assert.equal((await titles('kind=all')).length, 4);
+  assert.deepEqual((await call('GET', '/api/universities')).body, ['SPPU', 'VTU']);
+
+  const uploadId = await startUpload('a');
+  const body = { uploadId, kind: 'paper', subject: 'OS', university: 'VTU', examYear: 2024 };
+  for (const wrong of [{ examYear: undefined }, { examYear: '2024' }, { examYear: 1800 }, { university: '' }, { kind: 'book' }]) {
+    assert.equal((await call('POST', '/api/notes', { as: 'a', body: { ...body, ...wrong } })).status, 400, JSON.stringify(wrong));
+  }
+});
+
+test('reported notes reach the owner, who keeps or deletes them', async () => {
+  const { id } = await publish('a');
+  const report = (as, body) => call('PUT', `/api/notes/${id}/report`, { as, body });
+  const reports = async () => (await call('GET', '/api/admin/reports', { as: 'owner' })).body;
+  assert.equal((await report(undefined, { reason: 'wrong' })).status, 401);
+  assert.equal((await report('a', { reason: 'wrong' })).status, 403);
+  assert.equal((await report('b', { reason: 'nonsense' })).status, 400);
+  assert.equal((await report('b', { reason: 'other' })).status, 400);
+  await report('b', { reason: 'wrong' });
+  await report('b', { reason: 'copied', details: 'From a book' });
+  await report('c', { reason: 'unreadable' });
+  const [note] = await reports();
+  assert.equal(note.count, 2);
+  assert.deepEqual(note.reports, [{ reason: 'unreadable', details: '', by: 'c' }, { reason: 'copied', details: 'From a book', by: 'b' }]);
+  assert.equal((await call('GET', '/api/admin/stats', { as: 'owner' })).body.reported, 1);
+
+  assert.equal((await call('GET', '/api/admin/reports', { as: 'b' })).status, 403);
+  assert.equal((await call('DELETE', `/api/admin/notes/${id}/reports`, { as: 'b' })).status, 403);
+  assert.equal((await call('DELETE', `/api/admin/notes/${id}/reports`, { as: 'owner' })).status, 204);
+  assert.deepEqual(await reports(), []);
+  assert.equal((await call('GET', `/api/notes/${id}`)).status, 200);
+});
+
+test('a blocked user cannot comment, request, report or use the AI on a note', async () => {
+  const { id } = await publish('a');
+  await call('GET', '/api/me', { as: 'b' });
+  await call('PUT', '/api/admin/users/b/block', { as: 'owner' });
+  for (const [method, url, body] of [
+    ['POST', `/api/notes/${id}/comments`, { text: 'x' }], ['POST', '/api/requests', { title: 'x' }], ['PUT', `/api/notes/${id}/report`, { reason: 'wrong' }],
+    ['POST', `/api/notes/${id}/summary`], ['POST', `/api/notes/${id}/quiz`], ['DELETE', `/api/comments/${id}`], ['DELETE', `/api/requests/${id}`],
+  ]) assert.equal((await call(method, url, { as: 'b', body })).status, 403, url);
 });

@@ -26,6 +26,11 @@ export function blobFiles() {
       maximumSizeInBytes: MAX_FILE_SIZE,
     }),
     downloadUrl: filePath => signedUrl('get', filePath, 5),
+    async read(filePath) {
+      const res = await fetch(await signedUrl('get', filePath, 5), { signal: AbortSignal.timeout(8000) });
+      if (!res.ok) throw new Error(`Could not read a stored file (status ${res.status})`);
+      return Buffer.from(await res.arrayBuffer());
+    },
     async size(filePath) {
       try {
         return (await head(filePath)).size;

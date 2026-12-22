@@ -18,6 +18,8 @@
   <a class="nav-logo" href="#top">Learn with Raj</a>
   <div class="nav-links">
     <a href="#search">Browse</a>
+    <a href="#papers">Papers</a>
+    <a href="#requests">Requests</a>
     <a href="#upload">Upload</a>
     <a href="#ask">Ask a doubt</a>
     <a href="#community">Community</a>
@@ -109,12 +111,56 @@
   </div>
 </section>
 
+<!-- PREVIOUS YEAR PAPERS -->
+<section class="section" id="papers">
+  <h2>Previous year papers</h2>
+  <p class="section-sub">Question papers from past exams. Pick your university and subject.</p>
+  <div class="paper-filters">
+    <select class="form-select" id="paper-university" aria-label="University"><option value="">All universities</option></select>
+    <select class="form-select" id="paper-subject" aria-label="Subject"><option value="">All subjects</option></select>
+  </div>
+  <div class="notes-grid" id="papers-grid"></div>
+  <button class="btn btn-ghost load-more" id="papers-more" hidden>Load more</button>
+  <div class="empty" id="no-papers" hidden>
+    <p>No papers here yet. Add one from your last exam.</p>
+    <button class="btn btn-primary" id="add-paper">Upload a paper</button>
+  </div>
+</section>
+
+<!-- REQUESTS -->
+<section class="section split" id="requests">
+  <div>
+    <h2>Request a note</h2>
+    <p class="section-sub">Can't find what you need? Ask for it, and another student may upload it.</p>
+    <form id="request-form">
+      <div class="form-group">
+        <label class="form-label" for="request-title">What do you need?</label>
+        <input class="form-input" id="request-title" maxlength="150" required placeholder="e.g. Deadlock notes with diagrams">
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="request-subject">Subject (optional)</label>
+        <input class="form-input" id="request-subject" maxlength="40" list="subject-names" placeholder="e.g. OS">
+        <datalist id="subject-names"></datalist>
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="request-details">Details (optional)</label>
+        <textarea class="form-textarea" id="request-details" maxlength="500" placeholder="University, chapter, or exam date"></textarea>
+      </div>
+      <button class="btn btn-primary">Post request</button>
+    </form>
+  </div>
+  <div>
+    <div id="requests-list"></div>
+    <button class="btn btn-ghost load-more" id="requests-more" hidden>Load more</button>
+  </div>
+</section>
+
 <!-- UPLOAD -->
 <section class="band" id="upload">
   <div class="section split">
     <div>
       <h2>Lend your notes</h2>
-      <p class="section-sub">Everyone can find and download what you publish. Only you or the site owner can delete it.</p>
+      <p class="section-sub">Everyone can find and download what you publish. Only you or the site owner can delete it. Google Gemini, the AI helper, reads the file when a student asks about it.</p>
     </div>
     <div>
     <div class="panel" id="upload-login-warn" style="display:none">
@@ -123,6 +169,15 @@
     </div>
 
     <div id="upload-form">
+      <div class="ask-note" id="answering" hidden>
+        <span id="answering-title"></span>
+        <button class="link-btn" id="answering-clear">Clear</button>
+      </div>
+      <fieldset class="kind-row">
+        <legend class="form-label">What are you sharing?</legend>
+        <label><input type="radio" name="note-kind" value="note" checked> Notes</label>
+        <label><input type="radio" name="note-kind" value="paper"> Previous year paper</label>
+      </fieldset>
       <div class="upload-zone" id="drop-zone" ondragover="dragOver(event)" ondragleave="dragLeave(event)" ondrop="dropFile(event)">
         <input type="file" id="camera-input" hidden accept="image/*" capture="environment">
         <input type="file" id="file-input" hidden multiple accept=".pdf,.txt,image/*">
@@ -137,10 +192,14 @@
 
       <div class="form-grid">
         <div class="form-group">
-          <label class="form-label" for="note-title">Title</label>
+          <label class="form-label" for="note-title">Title<span class="paper-only"> (optional)</span></label>
           <input class="form-input" id="note-title" placeholder="e.g. Complete Pointer Notes">
         </div>
-        <div class="form-group">
+        <div class="form-group paper-only">
+          <label class="form-label" for="note-year">Year of the exam</label>
+          <input class="form-input" id="note-year" inputmode="numeric" maxlength="4" placeholder="e.g. 2024">
+        </div>
+        <div class="form-group note-only">
           <label class="form-label" for="note-topic">Topic</label>
           <input class="form-input" id="note-topic" placeholder="e.g. Pointers, Binary Tree...">
         </div>
@@ -156,8 +215,9 @@
           <input class="form-input" id="new-subject" aria-label="Name of the new subject" placeholder="e.g. Chemistry" maxlength="40" hidden>
         </div>
         <div class="form-group">
-          <label class="form-label" for="note-university">University (optional)</label>
-          <input class="form-input" id="note-university" placeholder="e.g. VTU, SPPU, DU...">
+          <label class="form-label" for="note-university">University<span class="note-only"> (optional)</span></label>
+          <input class="form-input" id="note-university" maxlength="100" list="university-names" placeholder="e.g. VTU, SPPU, DU...">
+          <datalist id="university-names"></datalist>
         </div>
         <div class="form-group">
           <label class="form-label" for="note-semester">Semester (optional)</label>
@@ -192,7 +252,7 @@
 <section class="section split" id="ask">
   <div>
     <h2>Ask a doubt</h2>
-    <p class="section-sub">Ask the AI helper in English, Hindi or any language you like. You get <span id="ask-limit">20</span> questions a day.</p>
+    <p class="section-sub">Ask the AI helper in English, Hindi or any language you like. Open a note first to ask about what is written in it, get a summary or take a quiz. You can use the AI <span id="ask-limit">20</span> times a day.</p>
     <p class="ask-hint">Answers come from Google Gemini and can be wrong, so check the important ones. Don't type private details.</p>
   </div>
   <div class="ask-page">

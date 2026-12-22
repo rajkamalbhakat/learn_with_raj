@@ -25,11 +25,11 @@ const firebaseConfig = {
 export const auth = getAuth(initializeApp(firebaseConfig));
 
 // ── API ───────────────────────────────────────────────────────
-export async function api(path, { method = 'GET', body } = {}) {
+export async function api(path, { method = 'GET', body, timeout = 45_000 } = {}) {
   const headers = {};
   if (body) headers['Content-Type'] = 'application/json';
   if (auth.currentUser) headers.Authorization = `Bearer ${await auth.currentUser.getIdToken()}`;
-  const res  = await fetch(`/api${path}`, { method, headers, body: body && JSON.stringify(body), signal: AbortSignal.timeout(45_000) })
+  const res  = await fetch(`/api${path}`, { method, headers, body: body && JSON.stringify(body), signal: AbortSignal.timeout(timeout) })
     .catch(err => { throw new Error(err.name === 'TimeoutError' ? 'That took too long. Please try again.' : 'Could not reach the server. Check your internet and try again.'); });
   const data = await res.json().catch(() => null);
   if (!res.ok) throw new Error(data?.error || 'The server did not respond. Please try again.');

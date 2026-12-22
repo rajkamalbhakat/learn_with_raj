@@ -73,3 +73,52 @@ create table if not exists ai_usage (
   count   integer not null default 0,
   primary key (day, user_id)
 );
+
+-- 'paper' is a previous year question paper. Everything else about it works like a note.
+alter table notes add column if not exists kind text not null default 'note';
+alter table notes add column if not exists exam_year smallint;
+create index if not exists notes_papers_idx on notes (exam_year desc) where kind = 'paper';
+
+-- Summaries and quizzes the AI already made. A note's file never changes, so they are made once and shared.
+create table if not exists note_ai (
+  note_id    uuid not null references notes(id) on delete cascade,
+  kind       text not null check (kind in ('summary', 'quiz')),
+  content    jsonb not null,
+  created_at timestamptz not null default now(),
+  primary key (note_id, kind)
+);
+
+create table if not exists comments (
+  id         uuid primary key default gen_random_uuid(),
+  note_id    uuid not null references notes(id) on delete cascade,
+  user_id    text not null references users(id) on delete cascade,
+  body       text not null,
+  created_at timestamptz not null default now()
+);
+create index if not exists comments_note_idx on comments (note_id, created_at desc);
+create index if not exists comments_user_idx on comments (user_id, created_at);
+
+-- Notes students are looking for. note_id is the note that answered it. If that note goes, the request opens again.
+create table if not exists requests (
+  id         uuid primary key default gen_random_uuid(),
+  user_id    text not null references users(id) on delete cascade,
+  title      text not null,
+  subject    text not null default '',
+  details    text not null default '',
+  note_id    uuid references notes(id) on delete set null,
+  created_at timestamptz not null default now()
+);
+create index if not exists requests_created_idx on requests (created_at desc);
+create index if not exists requests_user_idx on requests (user_id, created_at);
+create index if not exists requests_note_idx on requests (note_id);
+
+-- One report per person per note. The owner sees them on the admin page.
+create table if not exists reports (
+  note_id    uuid not null references notes(id) on delete cascade,
+  user_id    text not null references users(id) on delete cascade,
+  reason     text not null,
+  details    text not null default '',
+  created_at timestamptz not null default now(),
+  primary key (note_id, user_id)
+);
+create index if not exists reports_user_idx on reports (user_id, created_at);

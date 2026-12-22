@@ -2,6 +2,7 @@ import { FILE_TYPES, MAX_FILE_SIZE } from './files.js';
 import { HttpError } from './errors.js';
 
 export const SUBJECTS = ['DSA', 'C Programming', 'Physics', 'DBMS', 'Maths', 'OS'];
+export const REPORT_REASONS = ['wrong', 'copied', 'unreadable', 'other'];
 export const SEMESTERS = ['Semester 1', 'Semester 2', 'Semester 3', 'Semester 4'];
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
@@ -54,11 +55,20 @@ export function noteInput(body = {}) {
   if (!Array.isArray(rawTags)) throw new HttpError(400, 'Tags must be a list.');
   const tags = [...new Set(rawTags.map(t => text(t, 'Each tag', 30)).filter(Boolean))];
   if (tags.length > 10) throw new HttpError(400, 'You can add at most 10 tags.');
+  const kind = body.kind ?? 'note';
+  if (kind !== 'note' && kind !== 'paper') throw new HttpError(400, 'Choose notes or a previous year paper.');
+  const paper = kind === 'paper';
+  const examYear = paper ? body.examYear : null;
+  if (paper && (!Number.isInteger(examYear) || examYear < 1980 || examYear > new Date().getFullYear() + 1)) {
+    throw new HttpError(400, 'Please enter the year of the exam, such as 2024.');
+  }
   return {
+    kind, examYear,
+    requestId: body.requestId ? uuid(body.requestId, 'Request not found.') : null,
     uploadId: uuid(body.uploadId, 'Upload not found. Please choose the file again.'),
-    title: text(body.title, 'Title', 150, true),
-    topic: text(body.topic, 'Topic', 100, true),
-    university: text(body.university, 'University', 100),
+    title: text(body.title, 'Title', 150, !paper) || `${subject} question paper ${examYear}`,
+    topic: text(body.topic, 'Topic', 100, !paper),
+    university: text(body.university, 'University', 100, paper).normalize('NFC').replace(/\s+/g, ' '),
     description: text(body.description, 'Description', 2000),
     videoId: youtubeId(body.videoLink),
     subject, semester, tags,
@@ -78,6 +88,23 @@ export function askInput(body = {}) {
   };
 }
 
+export function commentInput(body = {}) {
+  return text(body.text, 'Your comment', 1000, true);
+}
+
+export function requestInput(body = {}) {
+  return {
+    title: text(body.title, 'The topic', 150, true),
+    subject: text(body.subject, 'Subject', 40),
+    details: text(body.details, 'Details', 500),
+  };
+}
+
+export function reportInput(body = {}) {
+  if (!REPORT_REASONS.includes(body.reason)) throw new HttpError(400, 'Please choose what is wrong with the note.');
+  return { reason: body.reason, details: text(body.details, 'Details', 500, body.reason === 'other') };
+}
+
 export function starsInput(body = {}) {
   if (!Number.isInteger(body.stars) || body.stars < 1 || body.stars > 5) {
     throw new HttpError(400, 'Choose a whole number from 1 to 5.');
@@ -94,6 +121,8 @@ export function listInput(query) {
     sort: one(query.sort),
     view: one(query.view),
     author: one(query.author),
+    kind: ['paper', 'all'].includes(one(query.kind)) ? one(query.kind) : 'note',
+    university: one(query.university),
     page: Number.isInteger(page) && page >= 1 && page <= 10000 ? page : 1,
   };
 }

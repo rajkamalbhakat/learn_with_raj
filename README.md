@@ -31,7 +31,7 @@ Run the tests with `npm test`.
 Everything is in the `learn-with-raj` project on Vercel. Each deploy creates any missing tables by itself.
 
 - **Storage** tab: the `learn-with-raj-db` database (Neon) and the `learn-with-raj-blob` file store. Vercel fills in their keys. Preview deploys get their own copy of the database, but share the file store.
-- **Environment Variables**: `GEMINI_API_KEY` turns on the AI helper. Without it, the rest of the site still works. `GEMINI_MODEL` is optional and defaults to `gemini-flash-latest`.
+- **Environment Variables**: `GEMINI_API_KEY` turns on the AI helper. Without it, the rest of the site still works. `GEMINI_MODEL` is optional: a comma-separated list of models to try in order. It defaults to `gemini-3.8-flash,gemini-3.5-flash-lite`.
 
 Open `/api/health` on the site to check the database. It shows `{"ok":true}` when it is connected.
 

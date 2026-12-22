@@ -5,6 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Learn with Raj: free student notes</title>
   <meta name="description" content="Find, share and download college notes for DSA, C, Physics, DBMS, Maths and OS, and ask an AI helper your doubts.">
+  <meta name="theme-color" content="#f7f9fd">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icons/icon-192.png" type="image/png">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-title" content="Learn with Raj">
   <script>document.documentElement.dataset.theme = localStorage.getItem('theme') || 'paper';</script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -68,6 +73,14 @@
     </button>
   </div>
 </header>
+
+<!-- INSTALL: app.js shows this on phones that don't have the app yet -->
+<aside class="install-hint" id="install-hint" aria-label="Get the app" hidden>
+  <img src="/icons/icon-192.png" alt="" width="48" height="48">
+  <p><b>Put this on your phone</b>Open it like an app, from your home screen.</p>
+  <button class="btn btn-primary install-btn">Get the app</button>
+  <button class="install-close" id="install-close" aria-label="Close">✕</button>
+</aside>
 
 <!-- SEARCH -->
 <section class="section" id="search">
@@ -284,8 +297,17 @@
 
 <footer>
   <span>© 2026 Learn with Raj</span>
-  <button class="link-btn dark-toggle">Blackboard</button>
+  <span class="footer-links">
+    <button class="link-btn install-btn">Get the app</button>
+    <button class="link-btn dark-toggle">Blackboard</button>
+  </span>
 </footer>
+
+<!-- NEW VERSION: only in the installed app -->
+<div class="update-bar" id="update-bar" role="status" hidden>
+  <span>A new version is ready.</span>
+  <button class="btn btn-primary" id="update-btn">Refresh</button>
+</div>
 
 <!-- DIALOG -->
 <div class="modal-overlay" id="auth-modal" onclick="closeModal(event)">

@@ -9,6 +9,7 @@ import { showExtras } from "./extras.js";
 import { loadRequests, render as renderRequests } from "./requests.js";
 import { requestSubjectPicker, requestUniversityPicker, subjectPicker, universityPicker } from "./pickers.js";
 import { photosToPdf, shrinkPhoto } from "./photos.js";
+import { isApple, isInstalled } from "./app.js";
 
 const provider = new GoogleAuthProvider();
 
@@ -161,6 +162,8 @@ async function prepareGoogleLogin() {
 }
 
 window.loginGoogle = async function() {
+  // In the installed app a second window may never get back to the app, most of all on an iPhone
+  if (isInstalled && canLoginWithoutPopup) return loginGoogleFullPage();
   try {
     await signInWithPopup(auth, provider);
     closeModalDirect();
@@ -612,7 +615,9 @@ window.sortNotes = function(val) { currentSort = val; filterNotes(); };
 // ── DOWNLOAD ──────────────────────────────────────────────────
 window.downloadNote = async function(id, e) {
   e.stopPropagation();
-  const tab = window.open('', '_blank'); // opened now, because browsers block tabs opened after a wait
+  // Opened now, because browsers block tabs opened after a wait. An installed iPhone app can get stuck
+  // on that empty tab, but it opens another site's file with its own Done button.
+  const tab = isInstalled && isApple ? null : window.open('', '_blank');
   try {
     const { url } = await api(`/notes/${id}/download`, { method: 'POST' });
     if (tab) { tab.opener = null; tab.location = url; } else window.location = url;

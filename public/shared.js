@@ -48,6 +48,7 @@ export function plural(count, word) {
 // ── DARK MODE ─────────────────────────────────────────────────
 function setTheme(theme) {
   document.documentElement.dataset.theme = theme;
+  document.querySelector('meta[name="theme-color"]').content = theme === 'board' ? '#1d2b27' : '#f7f9fd'; // the phone's top bar
   document.querySelectorAll('.dark-toggle').forEach(b => { b.textContent = theme === 'board' ? 'Paper' : 'Blackboard'; });
 }
 function toggleDark() {

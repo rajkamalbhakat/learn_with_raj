@@ -49,6 +49,12 @@ Set `ADMIN_EMAIL` in Vercel to the email the owner logs in with, then redeploy. 
 
 Someone is counted as a user from their first visit to the site while logged in.
 
+## Phone app
+
+The site can be installed on Android and iPhone from the browser, with no app store. `public/manifest.webmanifest` holds the name and icons, and `public/app.js` shows the "Get the app" hint and tells people with the app when a new version is ready.
+
+`public/sw.js` only shows `offline.html` when there is no internet. It keeps no copy of the site, so a deploy reaches everyone. If you change `offline.html`, change the number in `CACHE` too. Never let it handle `/api/` or `/__/`, because login goes through `/__/`.
+
 ## Limits
 
 - 20 MB per file and 30 uploads per person per day.

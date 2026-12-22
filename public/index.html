@@ -123,13 +123,16 @@
     </div>
 
     <div id="upload-form">
-      <div class="upload-zone" id="drop-zone" role="button" tabindex="0" aria-label="Choose a file to upload"
-        onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();document.getElementById('file-input').click()}"
-        onclick="document.getElementById('file-input').click()"
-        ondragover="dragOver(event)" ondragleave="dragLeave(event)" ondrop="dropFile(event)">
-        <input type="file" id="file-input" hidden accept=".pdf,.png,.jpg,.jpeg,.txt" onchange="handleFiles(this.files)">
-        <div class="upload-text" id="upload-text">Drop a file here, or tap to choose one</div>
-        <div class="upload-sub">PDF, PNG, JPG or TXT, up to 20 MB</div>
+      <div class="upload-zone" id="drop-zone" ondragover="dragOver(event)" ondragleave="dragLeave(event)" ondrop="dropFile(event)">
+        <input type="file" id="camera-input" hidden accept="image/*" capture="environment">
+        <input type="file" id="file-input" hidden multiple accept=".pdf,.txt,image/*">
+        <div class="upload-text" id="upload-text" aria-live="polite">Add your notes</div>
+        <ol class="photo-pages" id="photo-pages"></ol>
+        <div class="upload-buttons">
+          <button type="button" class="btn btn-primary" id="camera-btn">Take photos</button>
+          <button type="button" class="btn btn-ghost" id="file-btn">Choose files</button>
+        </div>
+        <div class="upload-sub">Several photos become one note. Or add one PDF or TXT file, up to 20 MB.</div>
       </div>
 
       <div class="form-grid">

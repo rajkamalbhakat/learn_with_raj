@@ -52,6 +52,7 @@ Someone is counted as a user from their first visit to the site while logged in.
 ## Limits
 
 - 20 MB per file and 30 uploads per person per day.
+- 40 photos per note. They are made smaller in the browser and joined into one PDF, about 0.3 to 0.5 MB a page.
 - 20 AI questions per person per day, and 300 for the whole site. The owner gets 100, which also count towards the 300. Change these at the top of `server/app.js`.
 - The free plans hold about 1 GB of files and 1 GB of data.
 

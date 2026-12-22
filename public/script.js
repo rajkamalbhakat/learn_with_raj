@@ -7,6 +7,7 @@ import { createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut, on
 import { api, auth, canLoginWithoutPopup, esc, plural, showToast } from "./shared.js";
 import { showExtras } from "./extras.js";
 import { loadRequests, render as renderRequests } from "./requests.js";
+import { requestSubjectPicker, requestUniversityPicker, subjectPicker, universityPicker } from "./pickers.js";
 import { photosToPdf, shrinkPhoto } from "./photos.js";
 
 const provider = new GoogleAuthProvider();
@@ -276,9 +277,9 @@ window.uploadNote = async function() {
   if (!selectedFile && !photoPages.length) { showToast('Please add a photo or a file', '#fbbf24'); return; }
 
   const title   = document.getElementById('note-title').value.trim();
-  const subject = isNewSubject() ? document.getElementById('new-subject').value.trim() : document.getElementById('note-subject').value;
+  const subject = subjectPicker.value();
   const topic   = document.getElementById('note-topic').value.trim();
-  const uni     = document.getElementById('note-university').value.trim();
+  const uni     = universityPicker.value();
   const sem     = document.getElementById('note-semester').value;
   const desc    = document.getElementById('note-desc').value.trim();
   const video   = document.getElementById('note-video').value.trim();
@@ -289,9 +290,9 @@ window.uploadNote = async function() {
   const year    = Number(document.getElementById('note-year').value.trim());
 
   if (!title && !paper) { showToast('Please enter a title', '#fbbf24'); return; }
-  if (!subject) { showToast(isNewSubject() ? 'Please type the new subject' : 'Please select a subject', '#fbbf24'); return; }
+  if (!subject) { showToast(subjectPicker.isNew() ? 'Please type the new subject' : 'Please select a subject', '#fbbf24'); return; }
   if (!topic && !paper) { showToast('Please enter a topic', '#fbbf24'); return; }
-  if (paper && !uni) { showToast('Please enter the university', '#fbbf24'); return; }
+  if (paper && !uni) { showToast(universityPicker.isNew() ? 'Please type the new university' : 'Please select a university', '#fbbf24'); return; }
   if (paper && !/^\d{4}$/.test(year)) { showToast('Please enter the year of the exam, such as 2024', '#fbbf24'); return; }
 
   const btn = document.getElementById('publish-btn');
@@ -314,10 +315,9 @@ window.uploadNote = async function() {
     showToast(paper ? 'Paper published! Everyone can find it now.' : 'Notes published! Everyone can find them now.', '#4ade80');
 
     // Reset form
-    ['note-title','note-topic','note-university','note-desc','note-tags','note-video','note-year'].forEach(id => document.getElementById(id).value = '');
-    document.getElementById('note-subject').value  = '';
-    document.getElementById('new-subject').value   = '';
-    showNewSubject();
+    ['note-title','note-topic','note-desc','note-tags','note-video','note-year'].forEach(id => document.getElementById(id).value = '');
+    subjectPicker.set('');
+    universityPicker.set('');
     document.getElementById('note-semester').value = '';
     clearFiles();
     showFiles();
@@ -396,30 +396,10 @@ async function loadSubjects() {
   if (currentSubject && !subjects.includes(currentSubject)) filterBySubject('');
   else markSubject();
 
-  const select  = document.getElementById('note-subject');
-  const addNew  = document.getElementById('new-subject-option');
-  const chosen  = select.selectedOptions[0];
-  const keep    = chosen === addNew ? null : select.value;
-  [...select.options].slice(1).forEach(o => { if (o !== addNew) o.remove(); });
-  addNew.before(...subjects.map(s => new Option(s, s)));
-  if (keep !== null) select.value = subjects.includes(keep) ? keep : '';
-
-  document.getElementById('subject-names').replaceChildren(...subjects.map(s => new Option(s, s)));
+  subjectPicker.fill(subjects);
+  requestSubjectPicker.fill(subjects);
   fillFilter('paper-subject', subjects);
 }
-
-function isNewSubject() {
-  return document.getElementById('new-subject-option').selected;
-}
-
-function showNewSubject() {
-  document.getElementById('new-subject').hidden = !isNewSubject();
-}
-
-document.getElementById('note-subject').addEventListener('change', () => {
-  showNewSubject();
-  if (isNewSubject()) document.getElementById('new-subject').focus();
-});
 
 // ── PREVIOUS YEAR PAPERS ──────────────────────────────────────
 async function loadPapers(page = 1) {
@@ -452,20 +432,36 @@ async function loadUniversities() {
   try {
     const names = await api('/universities');
     fillFilter('paper-university', names);
-    document.getElementById('university-names').replaceChildren(...names.map(name => new Option(name, name)));
+    universityPicker.fill(names);
+    requestUniversityPicker.fill(names);
   } catch(e) { console.error(e); }
 }
 
-// Keeps the first option ("All ...") and the current choice
+// A request can add a subject or university too.
+window.refreshNames = () => { loadSubjects(); loadUniversities(); };
+
+// Keeps the first option ("All ..."), the last one ("Add a new ...") and the current choice
 function fillFilter(id, names) {
   const select = document.getElementById(id);
   const keep   = select.value;
-  select.replaceChildren(select.options[0], ...names.map(name => new Option(name, name)));
+  select.replaceChildren(select.options[0], ...names.map(name => new Option(name, name)), select.querySelector('.add-new'));
   select.value = names.includes(keep) ? keep : '';
   if (select.value !== keep) loadPapers(); // the last paper of that choice is gone
 }
 
-['paper-university', 'paper-subject'].forEach(id => document.getElementById(id).addEventListener('change', () => loadPapers()));
+// A new name starts with a paper, so "Add a new ..." opens the upload form with that box ready.
+[['paper-university', universityPicker], ['paper-subject', subjectPicker]].forEach(([id, uploadPicker]) => {
+  const select = document.getElementById(id);
+  select.addEventListener('change', () => {
+    if (!select.selectedOptions[0].classList.contains('add-new')) return loadPapers();
+    select.value = '';
+    loadPapers();
+    if (!currentUser) { openModal('login'); return; }
+    setKind('paper');
+    document.getElementById('upload').scrollIntoView();
+    uploadPicker.startNew();
+  });
+});
 document.getElementById('papers-more').addEventListener('click', () => loadPapers(papersPage + 1));
 document.getElementById('add-paper').addEventListener('click', () => {
   setKind('paper');
@@ -494,14 +490,8 @@ window.answerRequest = function(request) {
   if (!currentUser) { openModal('login'); return; }
   setAnswering(request);
   document.getElementById('note-title').value = request.title;
-  const select = document.getElementById('note-subject');
-  const known  = [...select.options].find(o => o.value && o.value.toLowerCase() === request.subject.toLowerCase());
-  if (known) select.value = known.value;
-  else if (request.subject) {
-    document.getElementById('new-subject-option').selected = true;
-    document.getElementById('new-subject').value = request.subject;
-  } else select.value = '';
-  showNewSubject();
+  subjectPicker.set(request.subject);
+  universityPicker.set(request.university);
   document.getElementById('upload').scrollIntoView();
 };
 

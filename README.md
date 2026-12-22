@@ -67,8 +67,8 @@ Routes marked 🔒 need the header `Authorization: Bearer <Firebase ID token>`. 
 | `GET /api/me` 🔒 | Whether you are the owner or blocked, and your daily AI questions |
 | `GET /api/notes?q=&subject=&sort=&view=&author=&kind=&university=&page=` | Searches notes. `kind` is `note` (the default), `paper` for previous year papers, or `all`. Pinned notes come first when `sort` is `newest`. `sort` is `newest`, `downloads`, `rating` or `year`. `view` is `saved` or `mine` 🔒 |
 | `GET /api/notes/:id` | One note with its details |
-| `GET /api/subjects` | The usual subjects and the ones students added |
-| `GET /api/universities` | Universities that have papers |
+| `GET /api/subjects` | The usual subjects and the ones students added in notes and requests |
+| `GET /api/universities` | The usual universities and the ones students added in notes and requests |
 | `GET /api/stats` | Totals for the home page |
 | `GET /api/leaderboard` | Top uploaders and most downloaded notes |
 | `POST /api/uploads` 🔒 | Checks the file and returns an upload link |

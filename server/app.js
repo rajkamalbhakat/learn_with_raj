@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import express from 'express';
 import { HttpError } from './errors.js';
 import { MAX_FILE_SIZE } from './files.js';
-import { askInput, commentInput, listInput, noteInput, reportInput, requestInput, SUBJECTS, starsInput, uploadInput, uuid } from './validate.js';
+import { askInput, commentInput, listInput, noteInput, reportInput, requestInput, SUBJECTS, starsInput, UNIVERSITIES, uploadInput, uuid } from './validate.js';
 
 const PAGE_SIZE = 24;
 const REQUESTS_PAGE = 10;
@@ -40,7 +40,12 @@ const NOTE_SELECT = `
 // Finds text anywhere in a column, with % and _ meaning themselves.
 const likePattern = q => `%${q.replace(/[\\%_]/g, '\\$&')}%`;
 
-const usualSubject = name => SUBJECTS.find(s => s.toLowerCase() === name.toLowerCase());
+// The lists people choose from start with the usual names, then the ones students added.
+const USUAL = { subject: SUBJECTS, university: UNIVERSITIES };
+
+// "Delhi University (DU)" is also found as "Delhi University" and as "DU".
+const usualName = (column, name) => USUAL[column].find(usual =>
+  [usual, ...usual.split(/ \(|\)/)].filter(Boolean).some(part => part.toLowerCase() === name.toLowerCase()));
 
 export function createApp({ db, files, verifyToken, ai, adminEmail = '' }) {
   const app = express();
@@ -130,19 +135,8 @@ export function createApp({ db, files, verifyToken, ai, adminEmail = '' }) {
     res.json(await getNote(uuid(req.params.id), user?.id));
   });
 
-  // The usual subjects, then the ones students added. A subject goes away with its last note.
-  app.get('/api/subjects', async (req, res) => {
-    const { rows } = await db.query(
-      'select distinct on (lower(subject)) subject from notes order by lower(subject), created_at, id');
-    res.json([...SUBJECTS, ...rows.map(r => r.subject).filter(name => !usualSubject(name))]);
-  });
-
-  // Universities that have papers, for the filter.
-  app.get('/api/universities', async (req, res) => {
-    const { rows } = await db.query(`select distinct on (lower(university)) university from notes
-      where kind = 'paper' order by lower(university), created_at, id`);
-    res.json(rows.map(r => r.university));
-  });
+  app.get('/api/subjects', async (req, res) => { res.json(await namesOf('subject')); });
+  app.get('/api/universities', async (req, res) => { res.json(await namesOf('university')); });
 
   app.get('/api/stats', async (req, res) => {
     const { rows } = await db.query(`select count(*)::int as notes, count(distinct lower(subject))::int as subjects,
@@ -187,15 +181,8 @@ export function createApp({ db, files, verifyToken, ai, adminEmail = '' }) {
     if (size === null) throw new HttpError(409, 'The file has not finished uploading.');
     if (size < 1 || size > MAX_FILE_SIZE) throw new HttpError(400, 'The file can be at most 20 MB.');
 
-    // "maths" joins "Maths" instead of becoming a second subject.
-    const known = await db.query(
-      'select subject from notes where lower(subject) = lower($1) order by created_at, id limit 1', [note.subject]);
-    const subject = usualSubject(note.subject) ?? known.rows[0]?.subject ?? note.subject;
-
-    // The same for "vtu" and "VTU".
-    const university = note.university && ((await db.query(
-      'select university from notes where lower(university) = lower($1) order by created_at, id limit 1',
-      [note.university])).rows[0]?.university ?? note.university);
+    const subject = await knownName('subject', note.subject);
+    const university = await knownName('university', note.university);
 
     // One statement, so a double click cannot publish the same upload twice.
     const { rows } = await db.query(
@@ -303,7 +290,7 @@ export function createApp({ db, files, verifyToken, ai, adminEmail = '' }) {
     const { page } = listInput(req.query);
     const user = await readUser(req);
     const { rows } = await db.query(
-      `select r.id, r.title, r.subject, r.details, r.note_id as "noteId", r.created_at as "createdAt",
+      `select r.id, r.title, r.subject, r.university, r.details, r.note_id as "noteId", r.created_at as "createdAt",
          u.name as author, coalesce(r.user_id = $1, false) as mine
        from requests r join users u on u.id = r.user_id
        order by r.note_id is not null, r.created_at desc, r.id limit $2 offset $3`,
@@ -312,10 +299,12 @@ export function createApp({ db, files, verifyToken, ai, adminEmail = '' }) {
   });
 
   app.post('/api/requests', requireUser, async (req, res) => {
-    const { title, subject, details } = requestInput(req.body);
+    const { title, details, ...typed } = requestInput(req.body);
     await checkDailyLimit('requests', req.user.id, REQUESTS_PER_DAY, `You can ask for ${REQUESTS_PER_DAY} notes a day. Try again tomorrow.`);
-    await db.query('insert into requests (user_id, title, subject, details) values ($1, $2, $3, $4)',
-      [req.user.id, title, subject, details]);
+    const subject = await knownName('subject', typed.subject);
+    const university = await knownName('university', typed.university);
+    await db.query('insert into requests (user_id, title, subject, university, details) values ($1, $2, $3, $4, $5)',
+      [req.user.id, title, subject, university, details]);
     res.status(204).end();
   });
 
@@ -433,6 +422,29 @@ export function createApp({ db, files, verifyToken, ai, adminEmail = '' }) {
     const { rows } = await db.query(`${NOTE_SELECT} where n.id = $2`, [userId, id]);
     if (!rows.length) throw new HttpError(404, 'Note not found.');
     return rows[0];
+  }
+
+  // `column` is 'subject' or 'university' here and below. A name goes away with the last note and request that use it.
+  async function namesOf(column) {
+    const { rows } = await db.query(
+      `select distinct on (lower(name)) name from (
+         select ${column} as name, created_at, id from notes
+         union all select ${column}, created_at, id from requests) used
+       where name <> '' order by lower(name), created_at, id`);
+    return [...USUAL[column], ...rows.map(r => r.name).filter(name => !usualName(column, name))];
+  }
+
+  // "maths" joins "Maths", and "vtu" joins "VTU", instead of becoming a second choice in the list.
+  async function knownName(column, name) {
+    if (!name) return '';
+    const usual = usualName(column, name);
+    if (usual) return usual;
+    const { rows } = await db.query(
+      `select name from (
+         select ${column} as name, created_at, id from notes
+         union all select ${column}, created_at, id from requests) used
+       where lower(name) = lower($1) order by created_at, id limit 1`, [name]);
+    return rows[0]?.name ?? name;
   }
 
   // `table` is always one of our own table names, never something a visitor sent.

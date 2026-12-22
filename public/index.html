@@ -116,8 +116,8 @@
   <h2>Previous year papers</h2>
   <p class="section-sub">Question papers from past exams. Pick your university and subject.</p>
   <div class="paper-filters">
-    <select class="form-select" id="paper-university" aria-label="University"><option value="">All universities</option></select>
-    <select class="form-select" id="paper-subject" aria-label="Subject"><option value="">All subjects</option></select>
+    <select class="form-select" id="paper-university" aria-label="University"><option value="">All universities</option><option class="add-new">Add a new university</option></select>
+    <select class="form-select" id="paper-subject" aria-label="Subject"><option value="">All subjects</option><option class="add-new">Add a new subject</option></select>
   </div>
   <div class="notes-grid" id="papers-grid"></div>
   <button class="btn btn-ghost load-more" id="papers-more" hidden>Load more</button>
@@ -139,12 +139,15 @@
       </div>
       <div class="form-group">
         <label class="form-label" for="request-subject">Subject (optional)</label>
-        <input class="form-input" id="request-subject" maxlength="40" list="subject-names" placeholder="e.g. OS">
-        <datalist id="subject-names"></datalist>
+        <select class="form-select" id="request-subject" data-add="Add a new subject" data-example="e.g. Chemistry" data-max="40"><option value="">Select Subject</option></select>
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="request-university">University (optional)</label>
+        <select class="form-select" id="request-university" data-add="Add a new university" data-example="e.g. Bangalore University" data-max="100"><option value="">Select University</option></select>
       </div>
       <div class="form-group">
         <label class="form-label" for="request-details">Details (optional)</label>
-        <textarea class="form-textarea" id="request-details" maxlength="500" placeholder="University, chapter, or exam date"></textarea>
+        <textarea class="form-textarea" id="request-details" maxlength="500" placeholder="Chapter, or exam date"></textarea>
       </div>
       <button class="btn btn-primary">Post request</button>
     </form>
@@ -205,19 +208,11 @@
         </div>
         <div class="form-group">
           <label class="form-label" for="note-subject">Subject</label>
-          <select class="form-select" id="note-subject">
-            <option value="">Select Subject</option>
-            <option>DSA</option><option>C Programming</option>
-            <option>Physics</option><option>DBMS</option>
-            <option>Maths</option><option>OS</option>
-            <option id="new-subject-option">Add a new subject</option>
-          </select>
-          <input class="form-input" id="new-subject" aria-label="Name of the new subject" placeholder="e.g. Chemistry" maxlength="40" hidden>
+          <select class="form-select" id="note-subject" data-add="Add a new subject" data-example="e.g. Chemistry" data-max="40"><option value="">Select Subject</option></select>
         </div>
         <div class="form-group">
           <label class="form-label" for="note-university">University<span class="note-only"> (optional)</span></label>
-          <input class="form-input" id="note-university" maxlength="100" list="university-names" placeholder="e.g. VTU, SPPU, DU...">
-          <datalist id="university-names"></datalist>
+          <select class="form-select" id="note-university" data-add="Add a new university" data-example="e.g. Bangalore University" data-max="100"><option value="">Select University</option></select>
         </div>
         <div class="form-group">
           <label class="form-label" for="note-semester">Semester (optional)</label>

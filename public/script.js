@@ -468,6 +468,15 @@ function addAskMessage(role, text) {
   return el;
 }
 
+// A pen that scribbles on the ruled line until the answer replaces it
+function showThinking(el) {
+  const path = 'M4 27' + ' c9 -1 13 -17 7 -17 s-7 17 3 17'.repeat(9) + ' c5 0 8 -2 12 -4';
+  el.innerHTML = `Thinking <span class="scribble" aria-hidden="true">
+    <svg width="122" height="36"><path d="${path}" pathLength="1"/></svg>
+    <svg class="pen" width="26" height="26" viewBox="0 0 26 26"><path d="M0 26 3 17 19 1 25 7 9 23Z"/></svg></span>`;
+  el.querySelector('.pen').style.offsetPath = `path('${path}')`;
+}
+
 window.clearAskNote = function() {
   askNote = null;
   document.getElementById('ask-note').style.display = 'none';
@@ -485,7 +494,9 @@ window.askDoubt = async function(e) {
   btn.disabled   = true;
   input.value    = '';
   const asked    = addAskMessage('student', question);
-  const reply    = addAskMessage('helper', 'Thinking...');
+  const reply    = addAskMessage('helper', '');
+  showThinking(reply);
+  reply.scrollIntoView({ block: 'nearest' });
   try {
     const { answer, left } = await api('/ask', { method: 'POST', body: { question, history: history.slice(-6), noteId: askNote?.id } });
     reply.textContent = answer;

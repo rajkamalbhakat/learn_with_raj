@@ -142,6 +142,14 @@ nav { position:sticky; top:0; z-index:100; display:flex; align-items:center; gap
 .ask-log:not(:empty) { margin-bottom:36px; }
 .ask-msg { line-height:36px; white-space:pre-wrap; overflow-wrap:anywhere; background:var(--surface); padding-right:8px; }
 .ask-msg.student { font-family:var(--hand); font-size:1.2rem; color:var(--ink); }
+.scribble { position:relative; display:inline-block; width:122px; height:36px; margin-left:6px; vertical-align:top; animation:scribble-fade 2.6s linear infinite; }
+.scribble svg { position:absolute; inset:0 auto auto 0; }
+.scribble path { fill:none; stroke:var(--ink); stroke-width:2; stroke-linecap:round; stroke-dasharray:1; animation:scribble-write 2.6s linear infinite; }
+.scribble .pen { offset-rotate:0deg; offset-anchor:0 100%; animation:scribble-move 2.6s linear infinite; }
+.scribble .pen path { fill:var(--ink); stroke:none; animation:none; }
+@keyframes scribble-write { from { stroke-dashoffset:1; } 80%,to { stroke-dashoffset:0; } }
+@keyframes scribble-move { from { offset-distance:0%; } 80%,to { offset-distance:100%; } }
+@keyframes scribble-fade { 0%,88% { opacity:1; } 98%,to { opacity:0; } }
 .ask-form { display:flex; gap:12px; align-items:flex-end; margin-top:auto; }
 .ask-form textarea { flex:1; min-width:0; min-height:108px; line-height:36px; font-size:1.2rem; color:var(--ink); padding:0 12px; background:var(--surface); border:1.5px solid var(--rule); border-radius:6px; resize:vertical; }
 .ask-note { display:flex; justify-content:space-between; gap:12px; align-items:center; background:var(--surface); margin-bottom:20px; overflow-wrap:anywhere; }
@@ -216,4 +224,5 @@ footer { display:flex; justify-content:space-between; align-items:center; paddin
 @media (prefers-reduced-motion:reduce) {
   html { scroll-behavior:auto; }
   *,*::before,*::after { animation:none !important; transition:none !important; }
+  .scribble { display:none; }
 }

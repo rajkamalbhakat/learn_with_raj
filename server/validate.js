@@ -46,8 +46,8 @@ export function uploadInput(body = {}) {
 }
 
 export function noteInput(body = {}) {
-  const subject = text(body.subject, 'Subject', 50, true);
-  if (!SUBJECTS.includes(subject)) throw new HttpError(400, 'Please choose a subject from the list.');
+  const subject = text(body.subject, 'Subject', 40, true).normalize('NFC').replace(/\s+/g, ' ');
+  if (!/\p{L}/u.test(subject)) throw new HttpError(400, 'Please give the subject a name.');
   const semester = text(body.semester, 'Semester', 50);
   if (semester && !SEMESTERS.includes(semester)) throw new HttpError(400, 'Please choose a semester from the list.');
   const rawTags = body.tags ?? [];

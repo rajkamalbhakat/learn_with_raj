@@ -44,7 +44,8 @@ alter table notes add column if not exists video_id text not null default '';
 -- Set while the site owner keeps the note at the top of the site.
 alter table notes add column if not exists pinned_at timestamptz;
 create index if not exists notes_created_idx on notes (created_at desc);
-create index if not exists notes_subject_idx on notes (subject);
+drop index if exists notes_subject_idx;
+create index if not exists notes_subject_lower_idx on notes (lower(subject));
 create index if not exists notes_author_idx on notes (author_id);
 
 -- One rating per person per note. Rating again replaces the old one.

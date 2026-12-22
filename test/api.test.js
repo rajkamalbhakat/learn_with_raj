@@ -127,7 +127,7 @@ test('a note needs a finished upload that belongs to its author', async () => {
 
   const uploadId = await startUpload('a');
   assert.equal((await call('POST', '/api/notes', { as: 'b', body: { ...fields, uploadId } })).status, 404);
-  assert.equal((await call('POST', '/api/notes', { as: 'a', body: { ...fields, uploadId, subject: 'Magic' } })).status, 400);
+  assert.equal((await call('POST', '/api/notes', { as: 'a', body: { ...fields, uploadId, subject: '123' } })).status, 400);
   const twice = await Promise.all([1, 2].map(() => call('POST', '/api/notes', { as: 'a', body: { ...fields, uploadId } })));
   assert.equal(twice.filter(r => r.status === 201).length, 1);
   assert.equal((await call('GET', '/api/stats')).body.notes, 1);
@@ -155,6 +155,27 @@ test('only the author can delete a note, and its file goes too', async () => {
   assert.equal((await call('DELETE', `/api/notes/${id}`, { as: 'a' })).status, 204);
   assert.equal((await call('DELETE', `/api/notes/${id}`, { as: 'a' })).status, 404);
   assert.equal((await readdir(dir)).length, before);
+});
+
+test('students can add a subject, and spelling it in another case does not make a second one', async () => {
+  const usual = (await call('GET', '/api/subjects')).body;
+  assert.ok(usual.includes('Maths'));
+  assert.equal((await publish('a', { subject: ' maths ' })).subject, 'Maths');
+  const first = await publish('a', { subject: 'Organic  Chemistry' });
+  assert.equal(first.subject, 'Organic Chemistry');
+  const second = await publish('b', { subject: 'organic chemistry' });
+  assert.equal(second.subject, 'Organic Chemistry');
+  assert.deepEqual((await call('GET', '/api/subjects')).body, [...usual, 'Organic Chemistry']);
+  assert.equal((await call('GET', '/api/notes?subject=Organic%20Chemistry')).body.total, 2);
+  assert.equal((await call('GET', '/api/stats')).body.subjects, 2);
+  const uploadId = await startUpload('a');
+  for (const subject of ['', '   ', '!!', 'x'.repeat(41), 5]) {
+    assert.equal((await call('POST', '/api/notes', { as: 'a', body: { uploadId, title: 'T', subject, topic: 'T' } })).status, 400);
+  }
+
+  await call('DELETE', `/api/notes/${first.id}`, { as: 'a' });
+  await call('DELETE', `/api/notes/${second.id}`, { as: 'b' });
+  assert.deepEqual((await call('GET', '/api/subjects')).body, usual);
 });
 
 test('search, subject filter and sorting', async () => {

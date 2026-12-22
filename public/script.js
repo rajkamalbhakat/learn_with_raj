@@ -172,7 +172,7 @@ window.uploadNote = async function() {
   if (!selectedFile) { showToast('Please select a file', '#fbbf24'); return; }
 
   const title   = document.getElementById('note-title').value.trim();
-  const subject = document.getElementById('note-subject').value;
+  const subject = isNewSubject() ? document.getElementById('new-subject').value.trim() : document.getElementById('note-subject').value;
   const topic   = document.getElementById('note-topic').value.trim();
   const uni     = document.getElementById('note-university').value.trim();
   const sem     = document.getElementById('note-semester').value;
@@ -182,7 +182,7 @@ window.uploadNote = async function() {
   const tags    = tagsRaw ? tagsRaw.split(',').map(t => t.trim()).filter(Boolean) : [];
 
   if (!title)   { showToast('Please enter a title', '#fbbf24'); return; }
-  if (!subject) { showToast('Please select a subject', '#fbbf24'); return; }
+  if (!subject) { showToast(isNewSubject() ? 'Please type the new subject' : 'Please select a subject', '#fbbf24'); return; }
   if (!topic)   { showToast('Please enter a topic', '#fbbf24'); return; }
 
   const btn = document.getElementById('publish-btn');
@@ -205,6 +205,8 @@ window.uploadNote = async function() {
     // Reset form
     ['note-title','note-topic','note-university','note-desc','note-tags','note-video'].forEach(id => document.getElementById(id).value = '');
     document.getElementById('note-subject').value  = '';
+    document.getElementById('new-subject').value   = '';
+    showNewSubject();
     document.getElementById('note-semester').value = '';
     document.getElementById('upload-text').textContent = 'Drop a file here, or tap to choose one';
     document.getElementById('file-input').value = '';
@@ -261,9 +263,45 @@ window.loadMore = () => loadNotes(currentPage + 1);
 
 function refreshAll() {
   loadNotes();
+  loadSubjects();
   loadStats();
   loadLeaderboard();
 }
+
+// ── SUBJECTS ──────────────────────────────────────────────────
+// Fills the filter row and the upload form. Students can add subjects, so the list comes from the server.
+async function loadSubjects() {
+  let subjects;
+  try { subjects = await api('/subjects'); }
+  catch(e) { console.error(e); return; }
+
+  const chips = subjects.map(s => `<button class="chip filter-chip" data-filter="${esc(s)}">${esc(s)}</button>`);
+  document.getElementById('subject-row').innerHTML = `<button class="chip filter-chip" data-filter="">All subjects</button>${chips.join('')}`;
+  // The last note of the chosen subject may be gone, and the subject with it.
+  if (currentSubject && !subjects.includes(currentSubject)) filterBySubject('');
+  else markSubject();
+
+  const select  = document.getElementById('note-subject');
+  const addNew  = document.getElementById('new-subject-option');
+  const chosen  = select.selectedOptions[0];
+  const keep    = chosen === addNew ? null : select.value;
+  [...select.options].slice(1).forEach(o => { if (o !== addNew) o.remove(); });
+  addNew.before(...subjects.map(s => new Option(s, s)));
+  if (keep !== null) select.value = subjects.includes(keep) ? keep : '';
+}
+
+function isNewSubject() {
+  return document.getElementById('new-subject-option').selected;
+}
+
+function showNewSubject() {
+  document.getElementById('new-subject').hidden = !isNewSubject();
+}
+
+document.getElementById('note-subject').addEventListener('change', () => {
+  showNewSubject();
+  if (isNewSubject()) document.getElementById('new-subject').focus();
+});
 
 // ── STATS ─────────────────────────────────────────────────────
 async function loadStats() {
@@ -345,16 +383,24 @@ window.searchFromHero = function(e) {
 };
 
 window.browseSubject = function(subject) {
-  filterBySubject(document.querySelector(`.filter-chip[data-filter="${subject}"]`), subject);
+  filterBySubject(subject);
   document.getElementById('search').scrollIntoView();
 };
 
-window.filterBySubject = function(el, subj) {
-  document.querySelectorAll('.filter-chip').forEach(c => c.classList.remove('active'));
-  el.classList.add('active');
-  currentSubject = subj;
+function filterBySubject(subject) {
+  currentSubject = subject;
+  markSubject();
   filterNotes();
-};
+}
+
+function markSubject() {
+  document.querySelectorAll('.filter-chip').forEach(c => c.classList.toggle('active', c.dataset.filter === currentSubject));
+}
+
+document.getElementById('subject-row').addEventListener('click', e => {
+  const chip = e.target.closest('.filter-chip');
+  if (chip) filterBySubject(chip.dataset.filter);
+});
 
 window.showView = function(el, view) {
   document.querySelectorAll('.view-chip').forEach(c => c.classList.remove('active'));

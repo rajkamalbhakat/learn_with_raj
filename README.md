@@ -63,10 +63,11 @@ Routes marked 🔒 need the header `Authorization: Bearer <Firebase ID token>`. 
 | `GET /api/me` 🔒 | Whether you are the owner or blocked, and your daily AI questions |
 | `GET /api/notes?q=&subject=&sort=&view=&author=&page=` | Searches notes. Pinned notes come first when `sort` is `newest`. `sort` is `newest`, `downloads` or `rating`. `view` is `saved` or `mine` 🔒 |
 | `GET /api/notes/:id` | One note with its details |
+| `GET /api/subjects` | The usual subjects and the ones students added |
 | `GET /api/stats` | Totals for the home page |
 | `GET /api/leaderboard` | Top uploaders and most downloaded notes |
 | `POST /api/uploads` 🔒 | Checks the file and returns an upload link |
-| `POST /api/notes` 🔒 | Publishes an uploaded file as a note. `videoLink` is an optional YouTube link |
+| `POST /api/notes` 🔒 | Publishes an uploaded file as a note. A new `subject` is added for everyone. `videoLink` is an optional YouTube link |
 | `DELETE /api/notes/:id` 🔒 | Deletes your own note and its file. The owner can delete any note |
 | `PUT /api/notes/:id/rating` 🔒 | Rates a note from 1 to 5, once per person |
 | `PUT` or `DELETE /api/notes/:id/save` 🔒 | Saves a note for later, or removes it |

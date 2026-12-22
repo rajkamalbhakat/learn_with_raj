@@ -2,6 +2,8 @@ import { FILE_TYPES, MAX_FILE_SIZE } from './files.js';
 import { HttpError } from './errors.js';
 
 export const SUBJECTS = ['DSA', 'C Programming', 'Physics', 'DBMS', 'Maths', 'OS'];
+// A part in brackets is a short name that means the same university.
+export const UNIVERSITIES = ['AKTU', 'Anna University', 'Delhi University (DU)', 'GTU', 'JNTU', 'MAKAUT', 'Mumbai University (MU)', 'Pune University (SPPU)', 'VTU'];
 export const REPORT_REASONS = ['wrong', 'copied', 'unreadable', 'other'];
 export const SEMESTERS = ['Semester 1', 'Semester 2', 'Semester 3', 'Semester 4'];
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -11,6 +13,13 @@ function text(value, label, max, required = false) {
   const clean = (value ?? '').replaceAll('\0', '').trim();
   if (required && !clean) throw new HttpError(400, `${label} is required.`);
   if (clean.length > max) throw new HttpError(400, `${label} can be at most ${max} characters.`);
+  return clean;
+}
+
+// The name of a subject or university, which students can add themselves.
+function name(value, label, max, required = false) {
+  const clean = text(value, label, max, required).normalize('NFC').replace(/\s+/g, ' ');
+  if (clean && !/\p{L}/u.test(clean)) throw new HttpError(400, `${label} needs a name with letters.`);
   return clean;
 }
 
@@ -47,8 +56,7 @@ export function uploadInput(body = {}) {
 }
 
 export function noteInput(body = {}) {
-  const subject = text(body.subject, 'Subject', 40, true).normalize('NFC').replace(/\s+/g, ' ');
-  if (!/\p{L}/u.test(subject)) throw new HttpError(400, 'Please give the subject a name.');
+  const subject = name(body.subject, 'Subject', 40, true);
   const semester = text(body.semester, 'Semester', 50);
   if (semester && !SEMESTERS.includes(semester)) throw new HttpError(400, 'Please choose a semester from the list.');
   const rawTags = body.tags ?? [];
@@ -68,7 +76,7 @@ export function noteInput(body = {}) {
     uploadId: uuid(body.uploadId, 'Upload not found. Please choose the file again.'),
     title: text(body.title, 'Title', 150, !paper) || `${subject} question paper ${examYear}`,
     topic: text(body.topic, 'Topic', 100, !paper),
-    university: text(body.university, 'University', 100, paper).normalize('NFC').replace(/\s+/g, ' '),
+    university: name(body.university, 'University', 100, paper),
     description: text(body.description, 'Description', 2000),
     videoId: youtubeId(body.videoLink),
     subject, semester, tags,
@@ -95,7 +103,8 @@ export function commentInput(body = {}) {
 export function requestInput(body = {}) {
   return {
     title: text(body.title, 'The topic', 150, true),
-    subject: text(body.subject, 'Subject', 40),
+    subject: name(body.subject, 'Subject', 40),
+    university: name(body.university, 'University', 100),
     details: text(body.details, 'Details', 500),
   };
 }

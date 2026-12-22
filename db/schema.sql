@@ -122,3 +122,4 @@ create table if not exists reports (
   primary key (note_id, user_id)
 );
 create index if not exists reports_user_idx on reports (user_id, created_at);
+alter table requests add column if not exists university text not null default '';

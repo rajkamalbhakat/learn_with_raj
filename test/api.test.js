@@ -423,6 +423,7 @@ test('a request is answered by a note, and opens again when that note goes', asy
 });
 
 test('previous year papers have their own list with a university and a year', async () => {
+  const universities = (await call('GET', '/api/universities')).body;
   await publish('a', { title: 'A note' });
   const paper = await publish('a', { kind: 'paper', title: '', topic: '', subject: 'DBMS', university: 'VTU', examYear: 2023 });
   assert.equal(paper.title, 'DBMS question paper 2023');
@@ -435,7 +436,7 @@ test('previous year papers have their own list with a university and a year', as
   assert.deepEqual(await titles('kind=paper&university=VTU&subject=OS'), ['Newer']);
   assert.deepEqual(await titles('view=mine', 'a'), ['DBMS question paper 2023', 'A note']);
   assert.equal((await titles('kind=all')).length, 4);
-  assert.deepEqual((await call('GET', '/api/universities')).body, ['SPPU', 'VTU']);
+  assert.deepEqual((await call('GET', '/api/universities')).body, universities);
 
   const uploadId = await startUpload('a');
   const body = { uploadId, kind: 'paper', subject: 'OS', university: 'VTU', examYear: 2024 };
@@ -475,4 +476,27 @@ test('a blocked user cannot comment, request, report or use the AI on a note', a
     ['POST', `/api/notes/${id}/comments`, { text: 'x' }], ['POST', '/api/requests', { title: 'x' }], ['PUT', `/api/notes/${id}/report`, { reason: 'wrong' }],
     ['POST', `/api/notes/${id}/summary`], ['POST', `/api/notes/${id}/quiz`], ['DELETE', `/api/comments/${id}`], ['DELETE', `/api/requests/${id}`],
   ]) assert.equal((await call(method, url, { as: 'b', body })).status, 403, url);
+});
+
+test('students can add a university or subject in a note or a request, without duplicates', async () => {
+  const names = async list => (await call('GET', `/api/${list}`)).body;
+  const usual = await names('universities');
+  assert.equal((await publish('a', { university: ' vtu ' })).university, 'VTU');
+  assert.equal((await publish('a', { university: 'du' })).university, 'Delhi University (DU)');
+  assert.equal((await publish('a', { university: 'delhi university' })).university, 'Delhi University (DU)');
+  assert.equal((await publish('a')).university, '');
+  assert.deepEqual(await names('universities'), usual);
+
+  await call('POST', '/api/requests', { as: 'b', body: { title: 'Bonds', subject: 'Chemistry', university: 'Bangalore  University' } });
+  const [request] = (await call('GET', '/api/requests')).body.requests;
+  assert.equal(request.university, 'Bangalore University');
+  const note = await publish('a', { subject: 'chemistry', university: 'bangalore university' });
+  assert.deepEqual([note.subject, note.university], ['Chemistry', 'Bangalore University']);
+  assert.deepEqual(await names('universities'), [...usual, 'Bangalore University']);
+  assert.ok((await names('subjects')).includes('Chemistry'));
+  assert.equal((await call('POST', '/api/requests', { as: 'b', body: { title: 'x', university: '!!' } })).status, 400);
+
+  await call('DELETE', `/api/notes/${note.id}`, { as: 'a' });
+  await call('DELETE', `/api/requests/${request.id}`, { as: 'b' });
+  assert.deepEqual(await names('universities'), usual);
 });

@@ -3,6 +3,7 @@
 //  Students ask for notes they need, and others upload them
 // ============================================================
 
+import { requestSubjectPicker, requestUniversityPicker } from "./pickers.js";
 import { api, auth, esc, showToast } from "./shared.js";
 
 const list = document.getElementById('requests-list');
@@ -33,7 +34,7 @@ export function render() {
       <div class="request-main">
         <b>${esc(r.title)}</b>
         ${r.details ? `<p>${esc(r.details)}</p>` : ''}
-        <span>${r.subject ? `${esc(r.subject)}, ` : ''}asked by ${esc(r.author)} on ${new Date(r.createdAt).toLocaleDateString(undefined, { dateStyle: 'medium' })}</span>
+        <span>${[r.subject, r.university].filter(Boolean).map(name => `${esc(name)}, `).join('')}asked by ${esc(r.author)} on ${new Date(r.createdAt).toLocaleDateString(undefined, { dateStyle: 'medium' })}</span>
       </div>
       <div class="request-actions">
         ${r.noteId ? '<button class="btn btn-ghost" data-do="open">See the notes</button>'
@@ -52,7 +53,7 @@ list.addEventListener('click', async e => {
   if (button.dataset.do === 'open') window.openNote(request.noteId);
   if (button.dataset.do === 'answer') window.answerRequest(request);
   if (button.dataset.do === 'delete' && confirm('Delete this request?')) {
-    try { await api(`/requests/${request.id}`, { method: 'DELETE' }); loadRequests(); }
+    try { await api(`/requests/${request.id}`, { method: 'DELETE' }); loadRequests(); window.refreshNames(); }
     catch(err) { error(err); }
   }
 });
@@ -64,8 +65,11 @@ form.addEventListener('submit', async e => {
   const value  = id => document.getElementById(id).value;
   button.disabled = true;
   try {
-    await api('/requests', { method: 'POST', body: { title: value('request-title'), subject: value('request-subject'), details: value('request-details') } });
+    await api('/requests', { method: 'POST', body: { title: value('request-title'), subject: requestSubjectPicker.value(), university: requestUniversityPicker.value(), details: value('request-details') } });
     form.reset();
+    requestSubjectPicker.set('');
+    requestUniversityPicker.set('');
+    window.refreshNames();
     showToast('Your request is up. Check back for an answer.', '#4ade80');
     loadRequests();
   } catch(err) { error(err); }

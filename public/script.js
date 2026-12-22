@@ -32,6 +32,7 @@ onAuthStateChanged(auth, user => {
   } else {
     document.getElementById('auth-buttons').style.display = 'flex';
     document.getElementById('user-info').style.display    = 'none';
+    prepareGoogleLogin();
     document.getElementById('upload-login-warn').style.display = 'block';
     document.getElementById('upload-form').style.display        = 'none';
     currentView = '';
@@ -65,6 +66,7 @@ function showAdmin(admin, questionsPerDay) {
 
 // ── AUTH MODAL ────────────────────────────────────────────────
 window.openModal = function(type) {
+  prepareGoogleLogin(); // does nothing when it is ready, and tries again when it failed
   const login = type === 'login';
   document.getElementById('modal-body').innerHTML = `
     <div class="modal-title">${login ? 'Log in' : 'Create your account'}</div>
@@ -103,7 +105,7 @@ function authMessage(err) {
     'auth/invalid-email':          'Check the email address.',
     'auth/too-many-requests':      'Too many tries. Wait a few minutes and try again.',
     'auth/network-request-failed': 'No connection. Check your internet and try again.',
-    'auth/popup-blocked':          'Your browser blocked the Google window. Allow pop-ups and try again.',
+    'auth/popup-blocked':          'Your browser blocked the Google window. Press the Google button once more. If that fails, allow pop-ups for this site or use your email.',
     'auth/popup-closed-by-user':   'The Google window was closed before you finished.',
     'auth/unauthorized-domain':    'Google login does not work at this address. Use learn-with-raj.vercel.app, or your email and password.',
   };
@@ -138,6 +140,14 @@ window.signupEmail = async function() {
     document.getElementById('auth-error').textContent = authMessage(e);
   }
 };
+
+// Browsers only allow the Google window for a few seconds after a click. On a computer, Firebase starts
+// loading Google's script at that click, so a slow connection used up the time and the window was blocked.
+// There is no public call to load it earlier. If a new Firebase version drops this one, login still works.
+async function prepareGoogleLogin() {
+  try { await auth._popupRedirectResolver?._initialize?.(auth); }
+  catch { /* Firebase tries again at the click and reports what went wrong */ }
+}
 
 window.loginGoogle = async function() {
   try {

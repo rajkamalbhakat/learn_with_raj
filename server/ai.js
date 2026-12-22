@@ -27,7 +27,7 @@ export function geminiHelper(apiKey, models) {
     let lastError;
     for (const model of models) {
       try {
-        const result = await client.interactions.create({ model, ...request }, { timeout: 25_000, maxRetries: 0 });
+        const result = await client.interactions.create({ model, ...request }, { timeout: 20_000, maxRetries: 0 });
         const text = result.output_text?.trim();
         if (text) return text;
         throw new Error(`no answer (status: ${result.status})`);

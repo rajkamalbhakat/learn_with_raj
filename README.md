@@ -33,31 +33,46 @@ Everything is in the `learn-with-raj` project on Vercel. Each deploy creates any
 - **Storage** tab: the `learn-with-raj-db` database (Neon) and the `learn-with-raj-blob` file store. Vercel fills in their keys. Preview deploys get their own copy of the database, but share the file store.
 - **Environment Variables**: `GEMINI_API_KEY` turns on the AI helper. Without it, the rest of the site still works. `GEMINI_MODEL` is optional: a comma-separated list of models to try in order. It defaults to `gemini-3.5-flash-lite,gemini-3.8-flash`, the faster one first.
 
+- **Environment Variables**: `ADMIN_EMAIL` is the login that owns the site. See below.
+
 Open `/api/health` on the site to check the database. It shows `{"ok":true}` when it is connected.
 
 Never put a key in `public/`, in a commit or in a chat.
 
+## Admin page
+
+The owner of the site can open `/admin` to pin or delete any note, block users and see the numbers.
+
+Set `ADMIN_EMAIL` in Vercel to the email the owner logs in with, then redeploy. The email must be verified in Firebase: Google logins always are, but an email and password login only counts once its address is verified. Without `ADMIN_EMAIL`, nobody is the owner. Keep the address out of the code, because the server checks it and the page never needs it.
+
+Someone is counted as a user from their first visit to the site while logged in.
+
 ## Limits
 
 - 20 MB per file and 30 uploads per person per day.
-- 20 AI questions per person per day, and 300 for the whole site. Change these at the top of `server/app.js`.
+- 20 AI questions per person per day, and 300 for the whole site. The owner gets 100, which also count towards the 300. Change these at the top of `server/app.js`.
 - The free plans hold about 1 GB of files and 1 GB of data.
 
 ## API
 
-Routes marked 🔒 need the header `Authorization: Bearer <Firebase ID token>`.
+Routes marked 🔒 need the header `Authorization: Bearer <Firebase ID token>`. Routes marked 👑 need the owner's token.
 
 | Route | What it does |
 | --- | --- |
 | `GET /api/health` | Checks the database connection |
-| `GET /api/notes?q=&subject=&sort=&view=&page=` | Searches notes. `sort` is `newest`, `downloads` or `rating`. `view` is `saved` or `mine` 🔒 |
+| `GET /api/me` 🔒 | Whether you are the owner or blocked, and your daily AI questions |
+| `GET /api/notes?q=&subject=&sort=&view=&author=&page=` | Searches notes. Pinned notes come first when `sort` is `newest`. `sort` is `newest`, `downloads` or `rating`. `view` is `saved` or `mine` 🔒 |
 | `GET /api/notes/:id` | One note with its details |
 | `GET /api/stats` | Totals for the home page |
 | `GET /api/leaderboard` | Top uploaders and most downloaded notes |
 | `POST /api/uploads` 🔒 | Checks the file and returns an upload link |
 | `POST /api/notes` 🔒 | Publishes an uploaded file as a note. `videoLink` is an optional YouTube link |
-| `DELETE /api/notes/:id` 🔒 | Deletes your own note and its file |
+| `DELETE /api/notes/:id` 🔒 | Deletes your own note and its file. The owner can delete any note |
 | `PUT /api/notes/:id/rating` 🔒 | Rates a note from 1 to 5, once per person |
 | `PUT` or `DELETE /api/notes/:id/save` 🔒 | Saves a note for later, or removes it |
 | `POST /api/ask` 🔒 | Asks the AI helper a question |
 | `POST /api/notes/:id/download` | Counts the download and returns a link that works for 5 minutes |
+| `GET /api/admin/stats` 👑 | Users, notes, downloads and AI questions |
+| `GET /api/admin/users?q=&page=` 👑 | Searches users by name |
+| `PUT` or `DELETE /api/admin/users/:id/block` 👑 | Blocks or unblocks a user |
+| `PUT` or `DELETE /api/admin/notes/:id/pin` 👑 | Pins a note to the top, or unpins it |

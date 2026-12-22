@@ -7,6 +7,7 @@ import { askInput, listInput, noteInput, starsInput, uploadInput, uuid } from '.
 const PAGE_SIZE = 24;
 const UPLOADS_PER_DAY = 30;
 const QUESTIONS_PER_DAY = 20;
+const QUESTIONS_PER_DAY_ADMIN = 100;
 const QUESTIONS_PER_DAY_SITE = 300;
 
 const SORTS = {
@@ -21,13 +22,17 @@ const NOTE_SELECT = `
          n.video_id as "videoId", n.mime, n.file_name as "fileName", n.downloads, n.created_at as "createdAt",
          n.author_id as "authorId", u.name as author,
          coalesce(r.stars, 0)::float8 as stars, coalesce(r.count, 0)::int as "ratingCount",
+         n.pinned_at is not null as pinned,
          exists (select 1 from saves s where s.note_id = n.id and s.user_id = $1) as saved
   from notes n
   join users u on u.id = n.author_id
   left join (select note_id, avg(stars) as stars, count(*) as count from ratings group by note_id) r
     on r.note_id = n.id`;
 
-export function createApp({ db, files, verifyToken, askAi }) {
+// Finds text anywhere in a column, with % and _ meaning themselves.
+const likePattern = q => `%${q.replace(/[\\%_]/g, '\\$&')}%`;
+
+export function createApp({ db, files, verifyToken, askAi, adminEmail = '' }) {
   const app = express();
   app.disable('x-powered-by');
   app.use('/api', (req, res, next) => {
@@ -41,26 +46,51 @@ export function createApp({ db, files, verifyToken, askAi }) {
     return token ? verifyToken(token) : null;
   }
 
-  async function requireUser(req, res, next) {
+  // Checks the login and saves the person. Blocked people pass, so use requireUser for anything they may not do.
+  async function signIn(req, res, next) {
     const user = await readUser(req);
     if (!user) throw new HttpError(401, 'Please log in first.');
     // A token without a name must not overwrite a name saved earlier.
-    await db.query(
-      `insert into users (id, name) values ($1, coalesce(nullif($2, ''), 'Student'))
-       on conflict (id) do update set name = excluded.name where $2 <> '' and users.name <> excluded.name`,
+    const { rows } = await db.query(
+      `with saved as (
+         insert into users (id, name) values ($1, coalesce(nullif($2, ''), 'Student'))
+         on conflict (id) do update set name = excluded.name where $2 <> '' and users.name <> excluded.name)
+       select blocked_at from users where id = $1`,
       [user.id, user.name],
     );
-    req.user = user;
+    const admin = adminEmail !== '' && user.email === adminEmail;
+    req.user = { id: user.id, admin, blocked: !admin && Boolean(rows[0]?.blocked_at) };
     next();
   }
+
+  function refuseBlocked(req, res, next) {
+    if (req.user.blocked) throw new HttpError(403, 'Your account has been blocked by the site owner.');
+    next();
+  }
+
+  function refuseOthers(req, res, next) {
+    if (!req.user.admin) throw new HttpError(403, 'Only the site owner can do this.');
+    next();
+  }
+
+  const requireUser = [signIn, refuseBlocked];
+  const questionsPerDay = user => (user.admin ? QUESTIONS_PER_DAY_ADMIN : QUESTIONS_PER_DAY);
+
+  // Every route under /api/admin is for the site owner only.
+  app.use('/api/admin', signIn, refuseOthers);
 
   app.get('/api/health', async (req, res) => {
     await db.query('select 1 from notes limit 1');
     res.json({ ok: true });
   });
 
+  app.get('/api/me', signIn, (req, res) => {
+    const { admin, blocked } = req.user;
+    res.json({ admin, blocked, questionsPerDay: questionsPerDay(req.user) });
+  });
+
   app.get('/api/notes', async (req, res) => {
-    const { q, subject, sort, view, page } = listInput(req.query);
+    const { q, subject, sort, view, author, page } = listInput(req.query);
     const user = await readUser(req);
     if ((view === 'mine' || view === 'saved') && !user) throw new HttpError(401, 'Please log in first.');
     const only = {
@@ -69,11 +99,14 @@ export function createApp({ db, files, verifyToken, askAi }) {
     };
     const where = `where ($2 = '' or n.subject = $2) and ($3 = '' or
       concat_ws(' ', n.title, n.topic, n.subject, n.university, array_to_string(n.tags, ' ')) ilike $4)
+      and ($5 = '' or n.author_id = $5)
       ${Object.hasOwn(only, view) ? only[view] : ''}`;
-    const filters = [user?.id ?? null, subject, q, `%${q.replace(/[\\%_]/g, '\\$&')}%`];
-    const order = Object.hasOwn(SORTS, sort) ? SORTS[sort] : SORTS.newest;
+    const filters = [user?.id ?? null, subject, q, likePattern(q), author];
+    // Pinned notes lead the normal list, but not a ranking or someone's own notes.
+    const pinsFirst = Object.hasOwn(only, view) ? '' : 'n.pinned_at desc nulls last, ';
+    const order = Object.hasOwn(SORTS, sort) && sort !== 'newest' ? SORTS[sort] : pinsFirst + SORTS.newest;
     const [list, count] = await Promise.all([
-      db.query(`${NOTE_SELECT} ${where} order by ${order} limit $5 offset $6`, [...filters, PAGE_SIZE, (page - 1) * PAGE_SIZE]),
+      db.query(`${NOTE_SELECT} ${where} order by ${order} limit $6 offset $7`, [...filters, PAGE_SIZE, (page - 1) * PAGE_SIZE]),
       db.query(`select count(*)::int as total, $1::text as visitor from notes n ${where}`, filters),
     ]);
     const { total } = count.rows[0];
@@ -142,7 +175,8 @@ export function createApp({ db, files, verifyToken, askAi }) {
 
   app.delete('/api/notes/:id', requireUser, async (req, res) => {
     const id = uuid(req.params.id);
-    const { rows } = await db.query('delete from notes where id = $1 and author_id = $2 returning file_path', [id, req.user.id]);
+    const { rows } = await db.query(
+      'delete from notes where id = $1 and (author_id = $2 or $3::boolean) returning file_path', [id, req.user.id, req.user.admin]);
     if (!rows.length) {
       await getNote(id);
       throw new HttpError(403, 'You can only delete your own notes.');
@@ -195,22 +229,65 @@ export function createApp({ db, files, verifyToken, askAi }) {
 
     const site = await db.query('select coalesce(sum(count), 0)::int as count from ai_usage where day = current_date');
     if (site.rows[0].count >= QUESTIONS_PER_DAY_SITE) throw new HttpError(429, 'The AI helper is resting for today. Try again tomorrow.');
+    const limit = questionsPerDay(req.user);
     // Counted before asking, so questions sent at the same moment cannot pass the limit.
     const used = await db.query(
       `insert into ai_usage (user_id, count) values ($1, 1)
        on conflict (day, user_id) do update set count = ai_usage.count + 1 where ai_usage.count < $2
-       returning count`, [req.user.id, QUESTIONS_PER_DAY]);
-    if (!used.rows.length) throw new HttpError(429, `You can ask ${QUESTIONS_PER_DAY} questions a day. Try again tomorrow.`);
+       returning count`, [req.user.id, limit]);
+    if (!used.rows.length) throw new HttpError(429, `You can ask ${limit} questions a day. Try again tomorrow.`);
 
     try {
       const answer = await askAi({ question, history, note });
-      res.json({ answer, left: QUESTIONS_PER_DAY - used.rows[0].count });
+      res.json({ answer, left: limit - used.rows[0].count });
     } catch (err) {
       console.error('AI helper failed:', err);
       await db.query('update ai_usage set count = count - 1 where day = current_date and user_id = $1 and count > 0', [req.user.id]);
       throw new HttpError(502, 'The AI helper could not answer right now. Please try again in a minute.');
     }
   });
+
+  app.get('/api/admin/stats', async (req, res) => {
+    const { rows } = await db.query(`select
+      (select count(*) from users)::int as users,
+      (select count(*) from users where blocked_at is not null)::int as blocked,
+      (select count(*) from notes)::int as notes,
+      (select coalesce(sum(downloads), 0) from notes)::int as downloads,
+      (select coalesce(sum(count), 0) from ai_usage)::int as questions,
+      (select coalesce(sum(count), 0) from ai_usage where day = current_date)::int as "questionsToday"`);
+    res.json(rows[0]);
+  });
+
+  app.get('/api/admin/users', async (req, res) => {
+    const { q, page } = listInput(req.query);
+    const { rows } = await db.query(
+      `select u.id, u.name, u.created_at as "createdAt", u.blocked_at is not null as blocked, u.id = $1 as you,
+         (select count(*) from notes n where n.author_id = u.id)::int as notes,
+         (select coalesce(sum(a.count), 0) from ai_usage a where a.user_id = u.id)::int as questions
+       from users u where u.name ilike $2
+       order by u.created_at desc, u.id limit $3 offset $4`,
+      [req.user.id, likePattern(q), PAGE_SIZE + 1, (page - 1) * PAGE_SIZE]);
+    res.json({ users: rows.slice(0, PAGE_SIZE), hasMore: rows.length > PAGE_SIZE });
+  });
+
+  const setBlocked = blocked => async (req, res) => {
+    if (blocked && req.params.id === req.user.id) throw new HttpError(400, 'You cannot block yourself.');
+    const { rows } = await db.query(
+      'update users set blocked_at = case when $2::boolean then now() end where id = $1 returning id', [req.params.id, blocked]);
+    if (!rows.length) throw new HttpError(404, 'User not found.');
+    res.status(204).end();
+  };
+  app.put('/api/admin/users/:id/block', setBlocked(true));
+  app.delete('/api/admin/users/:id/block', setBlocked(false));
+
+  const setPinned = pinned => async (req, res) => {
+    const { rows } = await db.query(
+      'update notes set pinned_at = case when $2::boolean then now() end where id = $1 returning id', [uuid(req.params.id), pinned]);
+    if (!rows.length) throw new HttpError(404, 'Note not found.');
+    res.status(204).end();
+  };
+  app.put('/api/admin/notes/:id/pin', setPinned(true));
+  app.delete('/api/admin/notes/:id/pin', setPinned(false));
 
   if (files.local) {
     app.put('/api/local-files/:path', express.raw({ type: () => true, limit: MAX_FILE_SIZE }), async (req, res) => {

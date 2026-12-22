@@ -17,7 +17,9 @@ export function firebaseVerifier(projectId, keys = createRemoteJWKSet(GOOGLE_KEY
       if (!payload.sub) throw new HttpError(401, 'Please log in again.');
       // Never fall back to the email address: names are shown to everyone.
       const name = typeof payload.name === 'string' ? payload.name.trim().slice(0, 80) : '';
-      return { id: payload.sub, name };
+      // Anyone can sign up with an address they do not own, so only a verified one counts.
+      const email = payload.email_verified === true && typeof payload.email === 'string' ? payload.email.toLowerCase() : '';
+      return { id: payload.sub, name, email };
     } catch (err) {
       if (err instanceof errors.JWKSTimeout || !(err instanceof errors.JOSEError || err instanceof HttpError)) throw err;
       throw new HttpError(401, 'Please log in again.');

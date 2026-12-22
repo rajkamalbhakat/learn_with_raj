@@ -23,12 +23,13 @@
     <a href="#community">Community</a>
   </div>
   <div class="nav-actions">
-    <button class="btn btn-ghost dark-toggle" onclick="toggleDark()">Blackboard</button>
+    <button class="btn btn-ghost dark-toggle">Blackboard</button>
     <div id="auth-buttons">
       <button class="btn btn-ghost" onclick="openModal('login')">Log in</button>
       <button class="btn btn-primary" onclick="openModal('signup')">Sign up</button>
     </div>
     <div id="user-info" style="display:none">
+      <a class="btn btn-ghost" id="admin-link" href="/admin" style="display:none">Admin</a>
       <button class="btn btn-ghost" onclick="logoutUser()">Log out</button>
     </div>
   </div>
@@ -113,7 +114,7 @@
   <div class="section split">
     <div>
       <h2>Lend your notes</h2>
-      <p class="section-sub">Everyone can find and download what you publish. Only you can delete it.</p>
+      <p class="section-sub">Everyone can find and download what you publish. Only you or the site owner can delete it.</p>
     </div>
     <div>
     <div class="panel" id="upload-login-warn" style="display:none">
@@ -186,7 +187,7 @@
 <section class="section split" id="ask">
   <div>
     <h2>Ask a doubt</h2>
-    <p class="section-sub">Ask the AI helper in English, Hindi or any language you like. You get 20 questions a day.</p>
+    <p class="section-sub">Ask the AI helper in English, Hindi or any language you like. You get <span id="ask-limit">20</span> questions a day.</p>
     <p class="ask-hint">Answers come from Google Gemini and can be wrong, so check the important ones. Don't type private details.</p>
   </div>
   <div class="ask-page">
@@ -223,7 +224,7 @@
 
 <footer>
   <span>© 2026 Learn with Raj</span>
-  <button class="link-btn dark-toggle" onclick="toggleDark()">Blackboard</button>
+  <button class="link-btn dark-toggle">Blackboard</button>
 </footer>
 
 <!-- DIALOG -->

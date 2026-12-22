@@ -29,7 +29,6 @@
       <button class="btn btn-primary" onclick="openModal('signup')">Sign up</button>
     </div>
     <div id="user-info" style="display:none">
-      <span id="user-name"></span>
       <button class="btn btn-ghost" onclick="logoutUser()">Log out</button>
     </div>
   </div>
@@ -167,6 +166,10 @@
           <input class="form-input" id="note-tags" placeholder="e.g. DSA, Trees, Exam">
         </div>
         <div class="form-group full">
+          <label class="form-label" for="note-video">YouTube video that explains it (optional)</label>
+          <input class="form-input" id="note-video" type="url" inputmode="url" placeholder="Paste the link from YouTube">
+        </div>
+        <div class="form-group full">
           <label class="form-label" for="note-desc">Description (optional)</label>
           <textarea class="form-textarea" id="note-desc" placeholder="Describe what's in these notes..."></textarea>
         </div>
@@ -226,7 +229,7 @@
 <!-- DIALOG -->
 <div class="modal-overlay" id="auth-modal" onclick="closeModal(event)">
   <div class="modal" role="dialog" aria-modal="true" aria-label="Details">
-    <button class="modal-close" aria-label="Close" onclick="document.getElementById('auth-modal').classList.remove('open')">✕</button>
+    <button class="modal-close" aria-label="Close" onclick="closeModalDirect()">✕</button>
     <div id="modal-body"></div>
   </div>
 </div>

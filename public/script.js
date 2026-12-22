@@ -55,7 +55,6 @@ onAuthStateChanged(auth, user => {
   if (user) {
     document.getElementById('auth-buttons').style.display = 'none';
     document.getElementById('user-info').style.display    = 'flex';
-    document.getElementById('user-name').textContent      = user.displayName || user.email;
     document.getElementById('upload-login-warn').style.display = 'none';
     document.getElementById('upload-form').style.display        = 'block';
   } else {
@@ -141,7 +140,6 @@ window.signupEmail = async function() {
     const cred = await createUserWithEmailAndPassword(auth, email, pass);
     await updateProfile(cred.user, { displayName: name });
     await cred.user.getIdToken(true); // the first token was made before the name was saved
-    if (name) document.getElementById('user-name').textContent = name;
     closeModalDirect();
     showToast(`Welcome, ${name}!`, '#4ade80');
   } catch(e) {
@@ -187,6 +185,7 @@ window.uploadNote = async function() {
   const uni     = document.getElementById('note-university').value.trim();
   const sem     = document.getElementById('note-semester').value;
   const desc    = document.getElementById('note-desc').value.trim();
+  const video   = document.getElementById('note-video').value.trim();
   const tagsRaw = document.getElementById('note-tags').value.trim();
   const tags    = tagsRaw ? tagsRaw.split(',').map(t => t.trim()).filter(Boolean) : [];
 
@@ -206,13 +205,13 @@ window.uploadNote = async function() {
 
     await api('/notes', { method: 'POST', body: {
       uploadId: upload.uploadId, title, subject, topic,
-      university: uni, semester: sem, description: desc, tags
+      university: uni, semester: sem, description: desc, videoLink: video, tags
     } });
 
     showToast('Notes published! Everyone can find them now.', '#4ade80');
 
     // Reset form
-    ['note-title','note-topic','note-university','note-desc','note-tags'].forEach(id => document.getElementById(id).value = '');
+    ['note-title','note-topic','note-university','note-desc','note-tags','note-video'].forEach(id => document.getElementById(id).value = '');
     document.getElementById('note-subject').value  = '';
     document.getElementById('note-semester').value = '';
     document.getElementById('upload-text').textContent = 'Drop a file here, or tap to choose one';
@@ -334,6 +333,7 @@ function renderNotes() {
         <span>${fileKind(n.mime)}, ${plural(n.downloads, 'download')}</span>
       </div>
       <div class="note-actions">
+        ${n.videoId ? `<button class="link-btn" aria-label="Watch the video" onclick="openNote('${n.id}')">Video</button>` : ''}
         <button class="link-btn" onclick="downloadNote('${n.id}',event)">Download</button>
         <button class="link-btn" onclick="toggleSave('${n.id}',event)">${n.saved ? 'Unsave' : 'Save'}</button>
         ${mine ? `<button class="link-btn danger" onclick="deleteNote('${n.id}',event)">Delete</button>` : ''}
@@ -431,6 +431,9 @@ window.openNote = async function(id) {
   document.getElementById('modal-body').innerHTML = `
     <div class="modal-title hand">${esc(n.title)}</div>
     ${n.description ? `<div class="detail-desc">${esc(n.description)}</div>` : ''}
+    ${n.videoId ? `<iframe class="detail-video" src="https://www.youtube-nocookie.com/embed/${esc(n.videoId)}" title="Video that explains these notes"
+        referrerpolicy="strict-origin-when-cross-origin" allow="encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe>
+      <a class="link-btn" href="https://www.youtube.com/watch?v=${esc(n.videoId)}" target="_blank" rel="noopener">Open on YouTube</a>` : ''}
     <dl class="detail-facts">${facts.map(([label, value]) => `<dt>${label}</dt><dd>${esc(value)}</dd>`).join('')}</dl>
     ${mine ? '' : `<div class="rate-row"><span>Rate these notes</span>${[1,2,3,4,5].map(i =>
       `<button onclick="rateNote('${n.id}',${i})" aria-label="${i} out of 5">★</button>`).join('')}</div>`}
@@ -549,9 +552,12 @@ window.showToast = function(msg, color) {
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModalDirect(); });
 
 window.closeModal = function(e) {
-  if (e.target.id === 'auth-modal') document.getElementById('auth-modal').classList.remove('open');
+  if (e.target.id === 'auth-modal') closeModalDirect();
 };
-function closeModalDirect() { document.getElementById('auth-modal').classList.remove('open'); }
+window.closeModalDirect = function() {
+  document.getElementById('auth-modal').classList.remove('open');
+  document.querySelector('.detail-video')?.remove(); // or the video keeps playing
+};
 
 // ── ANIMATE COUNTER ───────────────────────────────────────────
 function animateCount(id, target) {

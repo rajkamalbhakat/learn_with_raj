@@ -18,7 +18,7 @@ const SORTS = {
 // $1 is the visitor's user id, or null when they are not logged in.
 const NOTE_SELECT = `
   select n.id, n.title, n.subject, n.topic, n.university, n.semester, n.description, n.tags,
-         n.mime, n.file_name as "fileName", n.downloads, n.created_at as "createdAt",
+         n.video_id as "videoId", n.mime, n.file_name as "fileName", n.downloads, n.created_at as "createdAt",
          n.author_id as "authorId", u.name as author,
          coalesce(r.stars, 0)::float8 as stars, coalesce(r.count, 0)::int as "ratingCount",
          exists (select 1 from saves s where s.note_id = n.id and s.user_id = $1) as saved
@@ -131,11 +131,11 @@ export function createApp({ db, files, verifyToken, askAi }) {
     // One statement, so a double click cannot publish the same upload twice.
     const { rows } = await db.query(
       `with file as (delete from uploads where id = $1 and user_id = $2 returning *)
-       insert into notes (author_id, title, subject, topic, university, semester, description, tags, file_path, file_name, mime, size)
-       select user_id, $3, $4, $5, $6, $7, $8, $9::text[], path, file_name, mime, $10::int from file
+       insert into notes (author_id, title, subject, topic, university, semester, description, tags, video_id, file_path, file_name, mime, size)
+       select user_id, $3, $4, $5, $6, $7, $8, $9::text[], $11, path, file_name, mime, $10::int from file
        returning id`,
       [note.uploadId, req.user.id, note.title, note.subject, note.topic, note.university,
-        note.semester, note.description, note.tags, size]);
+        note.semester, note.description, note.tags, size, note.videoId]);
     if (!rows.length) throw new HttpError(409, 'This file is already published.');
     res.status(201).json(await getNote(rows[0].id, req.user.id));
   });

@@ -55,7 +55,7 @@ Routes marked 🔒 need the header `Authorization: Bearer <Firebase ID token>`.
 | `GET /api/stats` | Totals for the home page |
 | `GET /api/leaderboard` | Top uploaders and most downloaded notes |
 | `POST /api/uploads` 🔒 | Checks the file and returns an upload link |
-| `POST /api/notes` 🔒 | Publishes an uploaded file as a note |
+| `POST /api/notes` 🔒 | Publishes an uploaded file as a note. `videoLink` is an optional YouTube link |
 | `DELETE /api/notes/:id` 🔒 | Deletes your own note and its file |
 | `PUT /api/notes/:id/rating` 🔒 | Rates a note from 1 to 5, once per person |
 | `PUT` or `DELETE /api/notes/:id/save` 🔒 | Saves a note for later, or removes it |

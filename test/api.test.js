@@ -76,6 +76,23 @@ test('a published note is listed, counted and downloadable', async () => {
   assert.equal(board.notes[0].downloads, 1);
 });
 
+test('a note can carry a YouTube video, and only a YouTube video', async () => {
+  const id = 'dQw4w9WgXcQ';
+  for (const videoLink of [`https://www.youtube.com/watch?v=${id}&t=30s`, `https://youtu.be/${id}?si=abc`, `m.youtube.com/shorts/${id}`, `https://youtube.com/live/${id}`]) {
+    const note = await publish('Asha', { videoLink });
+    assert.equal(note.videoId, id, videoLink);
+  }
+  assert.equal((await publish('Asha')).videoId, '');
+  assert.equal((await call('GET', '/api/notes')).body.notes.filter(n => n.videoId === id).length, 4);
+
+  const uploadId = await startUpload('Asha');
+  for (const videoLink of ['https://evil.example/watch?v=' + id, 'https://youtube.com.evil.example/watch?v=' + id, 'javascript:alert(1)',
+    'https://www.youtube.com/@channel', 'https://youtu.be/"><script>', 'hello', 5]) {
+    const res = await call('POST', '/api/notes', { as: 'Asha', body: { uploadId, title: 'T', subject: 'DSA', topic: 'T', videoLink } });
+    assert.equal(res.status, 400, String(videoLink));
+  }
+});
+
 test('login tokens are checked', async () => {
   const body = { fileName: 'a.pdf', size: 5 };
   assert.equal((await call('POST', '/api/uploads', { body })).status, 401);

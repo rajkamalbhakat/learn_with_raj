@@ -1,11 +1,10 @@
 // ============================================================
 //  Learn with Raj — script.js
-//  Firebase: Auth + Firestore  |  Supabase: File Storage
+//  Login: Firebase Auth  |  Notes, ratings and files: our API (/api)
 // ============================================================
 
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js";
 import { getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, updateProfile } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js";
-import { getFirestore, collection, addDoc, getDocs, doc, updateDoc, increment } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js";
 
 // ── FIREBASE CONFIG ──────────────────────────────────────────
 const firebaseConfig = {
@@ -16,24 +15,36 @@ const firebaseConfig = {
   appId: "1:1012081771442:web:bfe4c85ce8e4114b2d9aab"
 };
 
-// ── SUPABASE CONFIG ──────────────────────────────────────────
-const SUPABASE_URL = "https://tpwfcwkjyztajcakyqlz.supabase.co";
-const SUPABASE_KEY = "sb_publishable_a4tdjkDcLtNsg33b6nKOEQ_d4huU-9k";
-
 // ── INIT ─────────────────────────────────────────────────────
 const app      = initializeApp(firebaseConfig);
 const auth     = getAuth(app);
-const db       = getFirestore(app);
 const provider = new GoogleAuthProvider();
-const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
 // ── STATE ─────────────────────────────────────────────────────
 let currentUser    = null;
-let allNotes       = [];
+let shownNotes     = [];
+let currentPage    = 1;
+let latestRequest  = 0;
 let selectedFile   = null;
 let currentSubject = '';
 let currentSort    = 'newest';
 let isDark         = true;
+
+// ── API ───────────────────────────────────────────────────────
+async function api(path, { method = 'GET', body } = {}) {
+  const headers = {};
+  if (body) headers['Content-Type'] = 'application/json';
+  if (currentUser) headers.Authorization = `Bearer ${await currentUser.getIdToken()}`;
+  const res  = await fetch(`/api${path}`, { method, headers, body: body && JSON.stringify(body) });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(data?.error || 'The server did not respond. Please try again.');
+  return data;
+}
+
+// Everything students type goes through this before it is put into the page.
+function esc(value) {
+  return String(value ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[c]);
+}
 
 // ── AUTH STATE ────────────────────────────────────────────────
 onAuthStateChanged(auth, user => {
@@ -50,6 +61,7 @@ onAuthStateChanged(auth, user => {
     document.getElementById('upload-login-warn').style.display = 'block';
     document.getElementById('upload-form').style.display        = 'none';
   }
+  renderNotes();
 });
 
 // ── AUTH MODAL ────────────────────────────────────────────────
@@ -118,6 +130,8 @@ window.signupEmail = async function() {
   try {
     const cred = await createUserWithEmailAndPassword(auth, email, pass);
     await updateProfile(cred.user, { displayName: name });
+    await cred.user.getIdToken(true); // the first token was made before the name was saved
+    if (name) document.getElementById('user-name').textContent = `👋 ${name}`;
     closeModalDirect();
     showToast('🎉', `Welcome, ${name}!`, '#4ade80');
   } catch(e) {
@@ -176,39 +190,15 @@ window.uploadNote = async function() {
   btn.disabled = true;
 
   try {
-    // Upload file to Supabase Storage
-    const filePath = `notes/${Date.now()}_${selectedFile.name}`;
-    const { error: uploadError } = await supabase.storage
-      .from('notes')
-      .upload(filePath, selectedFile);
+    // Get an upload link, send the file to it, then publish the note
+    const upload = await api('/uploads', { method: 'POST', body: { fileName: selectedFile.name, size: selectedFile.size } });
+    const sent   = await fetch(upload.url, { method: 'PUT', headers: { 'Content-Type': upload.mime }, body: selectedFile });
+    if (!sent.ok) throw new Error('The file could not be sent. Please try again.');
 
-    if (uploadError) throw uploadError;
-
-    // Get public URL
-    const { data } = supabase.storage.from('notes').getPublicUrl(filePath);
-    const fileURL  = data.publicUrl;
-
-    // Determine file type
-    const ext  = selectedFile.name.split('.').pop().toLowerCase();
-    const type = ext === 'pdf' ? 'pdf' : ['png','jpg','jpeg','gif'].includes(ext) ? 'img' : 'text';
-
-    // Save metadata to Firestore
-    await addDoc(collection(db, 'notes'), {
-      title, subject, topic,
-      university: uni,
-      semester: sem,
-      description: desc,
-      tags,
-      type,
-      fileURL,
-      fileName: selectedFile.name,
-      author:    currentUser.displayName || currentUser.email,
-      authorId:  currentUser.uid,
-      stars:      0,
-      ratingCount:0,
-      downloads:  0,
-      createdAt:  new Date()
-    });
+    await api('/notes', { method: 'POST', body: {
+      uploadId: upload.uploadId, title, subject, topic,
+      university: uni, semester: sem, description: desc, tags
+    } });
 
     showToast('🎉', 'Notes published! Everyone can find them now.', '#4ade80');
 
@@ -218,9 +208,10 @@ window.uploadNote = async function() {
     document.getElementById('note-semester').value = '';
     document.getElementById('upload-icon').textContent = '📤';
     document.getElementById('upload-text').textContent = 'Drag & drop file here, or click to browse';
+    document.getElementById('file-input').value = '';
     selectedFile = null;
 
-    loadNotes();
+    refreshAll();
 
   } catch(err) {
     console.error(err);
@@ -232,57 +223,80 @@ window.uploadNote = async function() {
 };
 
 // ── LOAD NOTES ────────────────────────────────────────────────
-async function loadNotes() {
-  document.getElementById('loading-notes').style.display = 'block';
-  document.getElementById('notes-grid').style.display    = 'none';
-  document.getElementById('no-notes').style.display      = 'none';
+async function loadNotes(page = 1) {
+  const request = ++latestRequest;
+  const more    = document.getElementById('load-more');
+  more.disabled = true;
 
   try {
-    const snap = await getDocs(collection(db, 'notes'));
-    allNotes   = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-    renderNotes(getFilteredNotes());
-    updateStats();
-    loadLeaderboard();
+    const params = new URLSearchParams({
+      q: document.getElementById('main-search').value.trim(),
+      subject: currentSubject, sort: currentSort, page
+    });
+    const data = await api(`/notes?${params}`);
+    if (request !== latestRequest) return; // a newer search has started
+
+    currentPage = page;
+    const seen  = new Set(shownNotes.map(n => n.id));
+    shownNotes  = page === 1 ? data.notes : [...shownNotes, ...data.notes.filter(n => !seen.has(n.id))];
+    document.getElementById('loading-notes').style.display = 'none';
+    document.getElementById('no-notes').style.display      = shownNotes.length ? 'none' : 'block';
+    document.getElementById('notes-grid').style.display    = shownNotes.length ? 'grid' : 'none';
+    document.getElementById('results-count').textContent   = data.total
+      ? `Showing ${shownNotes.length} of ${data.total} note${data.total!==1?'s':''}` : 'No notes found';
+    more.style.display = data.hasMore ? 'block' : 'none';
+    renderNotes();
   } catch(e) {
+    if (request !== latestRequest) return;
     console.error(e);
     document.getElementById('loading-notes').style.display = 'none';
-    document.getElementById('no-notes').style.display      = 'block';
+    document.getElementById('results-count').textContent   = `Could not load notes. ${e.message}`;
+  } finally {
+    if (request === latestRequest) more.disabled = false;
   }
 }
 
+window.loadMore = () => loadNotes(currentPage + 1);
+
+function refreshAll() {
+  loadNotes();
+  loadStats();
+  loadLeaderboard();
+}
+
 // ── STATS ─────────────────────────────────────────────────────
-function updateStats() {
-  const total     = allNotes.length;
-  const subjects  = new Set(allNotes.map(n => n.subject)).size;
-  const downloads = allNotes.reduce((a, n) => a + (n.downloads || 0), 0);
-  animateCount('s1', total);
-  animateCount('s2', subjects);
-  animateCount('s3', downloads);
+async function loadStats() {
+  try {
+    const stats = await api('/stats');
+    animateCount('s1', stats.notes);
+    animateCount('s2', stats.subjects);
+    animateCount('s3', stats.downloads);
+  } catch(e) { console.error(e); }
 }
 
 // ── LEADERBOARD ───────────────────────────────────────────────
-function loadLeaderboard() {
-  // Top uploaders
-  const uploaderMap = {};
-  allNotes.forEach(n => {
-    uploaderMap[n.author] = (uploaderMap[n.author] || 0) + 1;
-  });
-  const topUploaders = Object.entries(uploaderMap)
-    .sort((a,b) => b[1]-a[1]).slice(0,4)
-    .map(([name, count], i) => ({
-      name, sub: `${count} upload${count!==1?'s':''}`,
-      score: `${count}📤`, color: ['#7c6ff7','#2dd4bf','#fb7185','#fbbf24'][i],
-      init: name.slice(0,2).toUpperCase()
-    }));
+async function loadLeaderboard() {
+  let data;
+  try {
+    data = await api('/leaderboard');
+  } catch(e) {
+    console.error(e);
+    const failed = [{ name:'Could not load', sub:'Please try again later.', score:'', color:'#6b6a8a', init:'?' }];
+    renderLeaderboard(failed, 'uploaders-list');
+    renderLeaderboard(failed, 'helpful-list');
+    return;
+  }
 
-  // Most downloaded
-  const topNotes = [...allNotes]
-    .sort((a,b) => (b.downloads||0) - (a.downloads||0)).slice(0,4)
-    .map((n,i) => ({
-      name: n.title, sub: `${n.subject} · ${n.downloads||0} downloads`,
-      score: `${n.downloads||0}⬇`, color: ['#4ade80','#7c6ff7','#f97316','#2dd4bf'][i],
-      init: '📄'
-    }));
+  const topUploaders = data.uploaders.map((u, i) => ({
+    name: u.name, sub: `${u.uploads} upload${u.uploads!==1?'s':''}`,
+    score: `${u.uploads}📤`, color: ['#7c6ff7','#2dd4bf','#fb7185','#fbbf24'][i],
+    init: u.name.slice(0,2).toUpperCase()
+  }));
+  const topNotes = data.notes.map((n, i) => ({
+    name: n.title, sub: `${n.subject} · ${n.downloads} downloads`,
+    score: `${n.downloads}⬇`, color: ['#4ade80','#7c6ff7','#f97316','#2dd4bf'][i],
+    init: '📄'
+  }));
 
   renderLeaderboard(
     topUploaders.length ? topUploaders : [{ name:'No uploads yet', sub:'Be the first!', score:'', color:'#6b6a8a', init:'?' }],
@@ -298,73 +312,50 @@ function renderLeaderboard(list, containerId) {
   document.getElementById(containerId).innerHTML = list.map((u,i) => `
     <div class="contributor-row">
       <div class="contributor-rank ${i===0?'rank-1':i===1?'rank-2':i===2?'rank-3':''}">${i===0?'🥇':i===1?'🥈':i===2?'🥉':i+1}</div>
-      <div class="avatar" style="background:${u.color}22;color:${u.color}">${u.init}</div>
+      <div class="avatar" style="background:${u.color}22;color:${u.color}">${esc(u.init)}</div>
       <div class="contributor-info">
-        <div class="contributor-name">${u.name}</div>
-        <div class="contributor-sub">${u.sub}</div>
+        <div class="contributor-name">${esc(u.name)}</div>
+        <div class="contributor-sub">${esc(u.sub)}</div>
       </div>
       <div class="contributor-score">${u.score}</div>
     </div>`).join('');
 }
 
 // ── FILTER & SORT ─────────────────────────────────────────────
-function getFilteredNotes() {
-  const q = document.getElementById('main-search').value.toLowerCase().trim();
-  let list = allNotes.filter(n => {
-    const matchSubj = !currentSubject || n.subject === currentSubject;
-    const matchQ    = !q ||
-      (n.title  ||'').toLowerCase().includes(q) ||
-      (n.topic  ||'').toLowerCase().includes(q) ||
-      (n.subject||'').toLowerCase().includes(q) ||
-      (n.tags   ||[]).some(t => t.toLowerCase().includes(q));
-    return matchSubj && matchQ;
-  });
-
-  if      (currentSort === 'rating')    list.sort((a,b) => (b.stars||0) - (a.stars||0));
-  else if (currentSort === 'downloads') list.sort((a,b) => (b.downloads||0) - (a.downloads||0));
-  else list.sort((a,b) => {
-    const da  = a.createdAt?.toDate?.() || new Date(a.createdAt || 0);
-    const db2 = b.createdAt?.toDate?.() || new Date(b.createdAt || 0);
-    return db2 - da;
-  });
-  return list;
-}
-
-function renderNotes(list) {
-  document.getElementById('loading-notes').style.display = 'none';
-  if (!list.length) {
-    document.getElementById('notes-grid').style.display = 'none';
-    document.getElementById('no-notes').style.display   = 'block';
-    document.getElementById('results-count').textContent = 'No notes found';
-    return;
-  }
-  document.getElementById('no-notes').style.display   = 'none';
-  document.getElementById('notes-grid').style.display = 'grid';
-  document.getElementById('results-count').textContent = `Showing ${list.length} note${list.length!==1?'s':''}`;
-
-  document.getElementById('notes-grid').innerHTML = list.map(n => `
+function renderNotes() {
+  document.getElementById('notes-grid').innerHTML = shownNotes.map(n => {
+    const type = n.mime === 'application/pdf' ? 'pdf' : n.mime.startsWith('image/') ? 'img' : 'text';
+    const mine = currentUser?.uid === n.authorId;
+    return `
     <div class="note-card">
       <div class="note-header">
-        <span class="note-type ${n.type==='pdf'?'type-pdf':n.type==='img'?'type-img':'type-text'}">${n.type==='pdf'?'PDF':n.type==='img'?'Image':'Text'}</span>
+        <span class="note-type type-${type}">${type==='pdf'?'PDF':type==='img'?'Image':'Text'}</span>
         <div class="note-actions">
-          <button class="icon-btn" onclick="rateNote('${n.id}',event)" title="Rate">⭐</button>
-          <button class="icon-btn" onclick="downloadNote('${n.id}','${n.fileURL}',event)" title="Download">⬇️</button>
+          ${mine
+            ? `<button class="icon-btn" onclick="deleteNote('${n.id}',event)" title="Delete">🗑️</button>`
+            : `<button class="icon-btn" onclick="rateNote('${n.id}',event)" title="Rate">⭐</button>`}
+          <button class="icon-btn" onclick="downloadNote('${n.id}',event)" title="Download">⬇️</button>
         </div>
       </div>
-      <div class="note-title">${n.title}</div>
-      <div class="note-meta">${n.author||'Unknown'} · ${n.university||''} · ${n.topic}</div>
-      ${n.tags && n.tags.length ? `<div class="note-tags">${n.tags.map(t=>`<span class="tag">${t}</span>`).join('')}</div>` : ''}
+      <div class="note-title">${esc(n.title)}</div>
+      <div class="note-meta">${[n.author, n.university, n.semester, n.topic].filter(Boolean).map(esc).join(' · ')}</div>
+      ${n.tags.length ? `<div class="note-tags">${n.tags.map(t=>`<span class="tag">${esc(t)}</span>`).join('')}</div>` : ''}
       <div class="note-footer">
         <div>
-          <span class="stars">${'★'.repeat(Math.round(n.stars||0))}${'☆'.repeat(5-Math.round(n.stars||0))}</span>
-          <span class="star-count">${n.ratingCount ? (n.stars||0).toFixed(1) : 'No ratings'}</span>
+          <span class="stars">${'★'.repeat(Math.round(n.stars))}${'☆'.repeat(5-Math.round(n.stars))}</span>
+          <span class="star-count">${n.ratingCount ? n.stars.toFixed(1) : 'No ratings'}</span>
         </div>
-        <div class="downloads">⬇ ${(n.downloads||0).toLocaleString()}</div>
+        <div class="downloads">⬇ ${n.downloads.toLocaleString()}</div>
       </div>
-    </div>`).join('');
+    </div>`;
+  }).join('');
 }
 
-window.filterNotes = function() { renderNotes(getFilteredNotes()); };
+let searchTimer;
+window.filterNotes = function() {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(loadNotes, 250); // wait for a pause in typing
+};
 
 window.filterBySubject = function(el, subj) {
   document.querySelectorAll('.filter-chip').forEach(c => c.classList.remove('active'));
@@ -376,31 +367,44 @@ window.filterBySubject = function(el, subj) {
 window.sortNotes = function(val) { currentSort = val; filterNotes(); };
 
 // ── DOWNLOAD ──────────────────────────────────────────────────
-window.downloadNote = async function(id, fileURL, e) {
+window.downloadNote = async function(id, e) {
   e.stopPropagation();
+  const tab = window.open('', '_blank'); // opened now, because browsers block tabs opened after a wait
   try {
-    await updateDoc(doc(db, 'notes', id), { downloads: increment(1) });
-    window.open(fileURL, '_blank');
+    const { url } = await api(`/notes/${id}/download`, { method: 'POST' });
+    if (tab) { tab.opener = null; tab.location = url; } else window.location = url;
     showToast('⬇️', 'Download started!', '#4ade80');
-    loadNotes();
-  } catch(err) { showToast('❌', 'Download failed', '#fb7185'); }
+    refreshAll();
+  } catch(err) {
+    tab?.close();
+    showToast('❌', err.message, '#fb7185');
+  }
 };
 
 // ── RATING ────────────────────────────────────────────────────
 window.rateNote = async function(id, e) {
   e.stopPropagation();
   if (!currentUser) { showToast('⚠️', 'Login to rate notes', '#fbbf24'); return; }
-  const rating = prompt('Rate this note (1 to 5):');
-  const r = parseFloat(rating);
-  if (!r || r < 1 || r > 5) { showToast('⚠️', 'Enter a number between 1 and 5', '#fbbf24'); return; }
+  const answer = prompt('Rate this note (1 to 5):');
+  if (answer === null) return;
+  const stars = Number(answer);
+  if (!Number.isInteger(stars) || stars < 1 || stars > 5) { showToast('⚠️', 'Enter a whole number from 1 to 5', '#fbbf24'); return; }
   try {
-    const note     = allNotes.find(n => n.id === id);
-    const newCount = (note.ratingCount || 0) + 1;
-    const newStars = ((note.stars || 0) * (note.ratingCount || 0) + r) / newCount;
-    await updateDoc(doc(db, 'notes', id), { stars: newStars, ratingCount: newCount });
-    showToast('⭐', `Rated ${r}/5 — thanks!`, '#fbbf24');
+    await api(`/notes/${id}/rating`, { method: 'PUT', body: { stars } });
+    showToast('⭐', `Rated ${stars}/5 — thanks!`, '#fbbf24');
     loadNotes();
-  } catch(err) { showToast('❌', 'Rating failed', '#fb7185'); }
+  } catch(err) { showToast('❌', err.message, '#fb7185'); }
+};
+
+// ── DELETE ────────────────────────────────────────────────────
+window.deleteNote = async function(id, e) {
+  e.stopPropagation();
+  if (!confirm('Delete this note? This cannot be undone.')) return;
+  try {
+    await api(`/notes/${id}`, { method: 'DELETE' });
+    showToast('🗑️', 'Note deleted.', '#a09fc0');
+    refreshAll();
+  } catch(err) { showToast('❌', err.message, '#fb7185'); }
 };
 
 // ── DARK MODE ─────────────────────────────────────────────────
@@ -455,4 +459,4 @@ const obs = new IntersectionObserver(entries => {
 document.querySelectorAll('.reveal').forEach(el => obs.observe(el));
 
 // ── INIT ──────────────────────────────────────────────────────
-loadNotes();
+refreshAll();

@@ -85,6 +85,7 @@
     <div style="font-size:2rem;margin-bottom:1rem">⏳</div>Loading notes...
   </div>
   <div class="notes-grid" id="notes-grid" style="display:none"></div>
+  <button class="btn btn-ghost" id="load-more" style="display:none;margin:1.5rem auto 0" onclick="loadMore()">Load more</button>
   <div id="no-notes" style="display:none;text-align:center;padding:3rem;color:var(--text3)">
     <div style="font-size:3rem;margin-bottom:1rem">📭</div>No notes found. Be the first to upload!
   </div>
@@ -109,7 +110,7 @@
         <input type="file" id="file-input" hidden accept=".pdf,.png,.jpg,.jpeg,.txt" onchange="handleFiles(this.files)">
         <div class="upload-icon" id="upload-icon">📤</div>
         <div class="upload-text" id="upload-text">Drag & drop file here, or click to browse</div>
-        <div class="upload-sub">PDF • Images • Text</div>
+        <div class="upload-sub">PDF • Images • Text • up to 20 MB</div>
         <div class="upload-types">
           <span class="upload-type-badge type-pdf">PDF</span>
           <span class="upload-type-badge type-img">Images</span>
@@ -205,7 +206,6 @@
   <span id="toast-msg"></span>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script type="module" src="script.js"></script>
 </body>
 </html>

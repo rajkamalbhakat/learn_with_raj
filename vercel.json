@@ -1,0 +1,8 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "buildCommand": "npm run db:setup",
+  "outputDirectory": "public",
+  "functions": { "api/index.js": { "maxDuration": 15 } },
+  "rewrites": [{ "source": "/api/(.*)", "destination": "/api" }]
+}

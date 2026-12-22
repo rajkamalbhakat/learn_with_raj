@@ -1,0 +1,65 @@
+import { FILE_TYPES, MAX_FILE_SIZE } from './files.js';
+import { HttpError } from './errors.js';
+
+export const SUBJECTS = ['DSA', 'C Programming', 'Physics', 'DBMS', 'Maths', 'OS'];
+export const SEMESTERS = ['Semester 1', 'Semester 2', 'Semester 3', 'Semester 4'];
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+function text(value, label, max, required = false) {
+  if (value !== undefined && value !== null && typeof value !== 'string') throw new HttpError(400, `${label} must be text.`);
+  const clean = (value ?? '').replaceAll('\0', '').trim();
+  if (required && !clean) throw new HttpError(400, `${label} is required.`);
+  if (clean.length > max) throw new HttpError(400, `${label} can be at most ${max} characters.`);
+  return clean;
+}
+
+export function uuid(value, message = 'Note not found.') {
+  if (typeof value !== 'string' || !UUID.test(value)) throw new HttpError(404, message);
+  return value;
+}
+
+export function uploadInput(body = {}) {
+  const fileName = text(body.fileName, 'File name', 200, true);
+  const ext = fileName.includes('.') ? fileName.split('.').pop().toLowerCase() : '';
+  if (!Object.hasOwn(FILE_TYPES, ext)) throw new HttpError(400, 'Only PDF, PNG, JPG and TXT files are allowed.');
+  if (!Number.isInteger(body.size) || body.size < 1) throw new HttpError(400, 'The file is empty.');
+  if (body.size > MAX_FILE_SIZE) throw new HttpError(400, 'The file can be at most 20 MB.');
+  return { fileName, ext, mime: FILE_TYPES[ext], size: body.size };
+}
+
+export function noteInput(body = {}) {
+  const subject = text(body.subject, 'Subject', 50, true);
+  if (!SUBJECTS.includes(subject)) throw new HttpError(400, 'Please choose a subject from the list.');
+  const semester = text(body.semester, 'Semester', 50);
+  if (semester && !SEMESTERS.includes(semester)) throw new HttpError(400, 'Please choose a semester from the list.');
+  const rawTags = body.tags ?? [];
+  if (!Array.isArray(rawTags)) throw new HttpError(400, 'Tags must be a list.');
+  const tags = [...new Set(rawTags.map(t => text(t, 'Each tag', 30)).filter(Boolean))];
+  if (tags.length > 10) throw new HttpError(400, 'You can add at most 10 tags.');
+  return {
+    uploadId: uuid(body.uploadId, 'Upload not found. Please choose the file again.'),
+    title: text(body.title, 'Title', 150, true),
+    topic: text(body.topic, 'Topic', 100, true),
+    university: text(body.university, 'University', 100),
+    description: text(body.description, 'Description', 2000),
+    subject, semester, tags,
+  };
+}
+
+export function starsInput(body = {}) {
+  if (!Number.isInteger(body.stars) || body.stars < 1 || body.stars > 5) {
+    throw new HttpError(400, 'Choose a whole number from 1 to 5.');
+  }
+  return body.stars;
+}
+
+export function listInput(query) {
+  const one = v => (typeof v === 'string' ? v.replaceAll('\0', '').trim() : '');
+  const page = Number(one(query.page) || 1);
+  return {
+    q: one(query.q).slice(0, 100),
+    subject: one(query.subject),
+    sort: one(query.sort),
+    page: Number.isInteger(page) && page >= 1 && page <= 10000 ? page : 1,
+  };
+}

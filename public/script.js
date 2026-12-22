@@ -28,6 +28,9 @@ let latestRequest  = 0;
 let selectedFile   = null;
 let currentSubject = '';
 let currentSort    = 'newest';
+let currentView    = '';
+let askHistory     = [];
+let askNote        = null;
 let isDark         = true;
 
 // ── API ───────────────────────────────────────────────────────
@@ -60,8 +63,14 @@ onAuthStateChanged(auth, user => {
     document.getElementById('user-info').style.display    = 'none';
     document.getElementById('upload-login-warn').style.display = 'block';
     document.getElementById('upload-form').style.display        = 'none';
+    currentView = '';
+    document.querySelectorAll('.view-chip').forEach((c, i) => c.classList.toggle('active', i === 0));
   }
-  renderNotes();
+  document.getElementById('view-row').style.display = user ? 'flex' : 'none';
+  // Another person may use this browser next, so the last conversation goes away.
+  askHistory = [];
+  document.getElementById('ask-log').replaceChildren();
+  refreshAll(); // also the first load of the page
 });
 
 // ── AUTH MODAL ────────────────────────────────────────────────
@@ -231,7 +240,7 @@ async function loadNotes(page = 1) {
   try {
     const params = new URLSearchParams({
       q: document.getElementById('main-search').value.trim(),
-      subject: currentSubject, sort: currentSort, page
+      subject: currentSubject, sort: currentSort, view: currentView, page
     });
     const data = await api(`/notes?${params}`);
     if (request !== latestRequest) return; // a newer search has started
@@ -240,6 +249,8 @@ async function loadNotes(page = 1) {
     const seen  = new Set(shownNotes.map(n => n.id));
     shownNotes  = page === 1 ? data.notes : [...shownNotes, ...data.notes.filter(n => !seen.has(n.id))];
     document.getElementById('loading-notes').style.display = 'none';
+    document.getElementById('no-notes-text').textContent = currentView === 'saved' ? 'You have not saved any notes here yet.'
+      : currentView === 'mine' ? 'You have not uploaded any notes here yet.' : 'No notes found.';
     document.getElementById('no-notes').style.display      = shownNotes.length ? 'none' : 'block';
     document.getElementById('notes-grid').style.display    = shownNotes.length ? 'grid' : 'none';
     document.getElementById('results-count').textContent   = data.total
@@ -334,10 +345,11 @@ function renderNotes() {
           ${mine
             ? `<button class="icon-btn" onclick="deleteNote('${n.id}',event)" title="Delete">🗑️</button>`
             : `<button class="icon-btn" onclick="rateNote('${n.id}',event)" title="Rate">⭐</button>`}
+          <button class="icon-btn ${n.saved?'on':''}" onclick="toggleSave('${n.id}',event)" title="${n.saved?'Remove from saved':'Save for later'}">🔖</button>
           <button class="icon-btn" onclick="downloadNote('${n.id}',event)" title="Download">⬇️</button>
         </div>
       </div>
-      <div class="note-title">${esc(n.title)}</div>
+      <button class="note-title note-open" onclick="openNote('${n.id}')">${esc(n.title)}</button>
       <div class="note-meta">${[n.author, n.university, n.semester, n.topic].filter(Boolean).map(esc).join(' · ')}</div>
       ${n.tags.length ? `<div class="note-tags">${n.tags.map(t=>`<span class="tag">${esc(t)}</span>`).join('')}</div>` : ''}
       <div class="note-footer">
@@ -362,6 +374,13 @@ window.filterBySubject = function(el, subj) {
   el.classList.add('active');
   currentSubject = subj;
   filterNotes();
+};
+
+window.showView = function(el, view) {
+  document.querySelectorAll('.view-chip').forEach(c => c.classList.remove('active'));
+  el.classList.add('active');
+  currentView = view;
+  loadNotes();
 };
 
 window.sortNotes = function(val) { currentSort = val; filterNotes(); };
@@ -394,6 +413,102 @@ window.rateNote = async function(id, e) {
     showToast('⭐', `Rated ${stars}/5 — thanks!`, '#fbbf24');
     loadNotes();
   } catch(err) { showToast('❌', err.message, '#fb7185'); }
+};
+
+// ── SAVE FOR LATER ────────────────────────────────────────────
+window.toggleSave = async function(id, e) {
+  e.stopPropagation();
+  if (!currentUser) { showToast('⚠️', 'Login to save notes', '#fbbf24'); return; }
+  const note = shownNotes.find(n => n.id === id);
+  try {
+    await api(`/notes/${id}/save`, { method: note.saved ? 'DELETE' : 'PUT' });
+    showToast('🔖', note.saved ? 'Removed from saved.' : 'Saved for later!', '#2dd4bf');
+    loadNotes();
+  } catch(err) { showToast('❌', err.message, '#fb7185'); }
+};
+
+// ── NOTE DETAILS ──────────────────────────────────────────────
+window.openNote = async function(id) {
+  let n;
+  try { n = await api(`/notes/${encodeURIComponent(id)}`); }
+  catch(err) { showToast('❌', err.message, '#fb7185'); return; }
+
+  const facts = [n.author, n.subject, n.topic, n.university, n.semester,
+    new Date(n.createdAt).toLocaleDateString()].filter(Boolean);
+  document.getElementById('modal-body').innerHTML = `
+    <div class="modal-title" style="padding-right:30px;overflow-wrap:anywhere">${esc(n.title)}</div>
+    <div class="modal-sub">${facts.map(esc).join(' · ')}</div>
+    ${n.tags.length ? `<div class="note-tags">${n.tags.map(t=>`<span class="tag">${esc(t)}</span>`).join('')}</div>` : ''}
+    <div class="detail-desc">${esc(n.description || 'No description.')}</div>
+    <div class="modal-sub" style="margin:0">
+      ${n.ratingCount ? `⭐ ${n.stars.toFixed(1)} from ${n.ratingCount} rating${n.ratingCount!==1?'s':''}` : 'No ratings yet'} · ⬇ ${n.downloads.toLocaleString()}
+    </div>
+    <div class="detail-actions">
+      <button class="btn btn-primary" onclick="downloadNote('${n.id}',event)">Download</button>
+      <button class="btn btn-ghost" id="detail-ask">Ask AI about this topic</button>
+      <button class="btn btn-ghost" id="detail-link">Copy link</button>
+    </div>`;
+  document.getElementById('detail-ask').addEventListener('click', () => {
+    askNote    = { id: n.id };
+    askHistory = [];
+    document.getElementById('ask-log').replaceChildren();
+    document.getElementById('ask-note-title').textContent = `Asking about: ${n.title}`;
+    document.getElementById('ask-note').style.display = 'flex';
+    closeModalDirect();
+    document.getElementById('ask').scrollIntoView({ behavior: 'smooth' });
+    document.getElementById('ask-input').focus({ preventScroll: true });
+  });
+  document.getElementById('detail-link').addEventListener('click', async () => {
+    const link = `${location.origin}/?note=${n.id}`;
+    try { await navigator.clipboard.writeText(link); showToast('🔗', 'Link copied!', '#2dd4bf'); }
+    catch { showToast('🔗', link, '#2dd4bf'); }
+  });
+  document.getElementById('auth-modal').classList.add('open');
+};
+
+// ── ASK AI ────────────────────────────────────────────────────
+function addAskMessage(role, text) {
+  const el = document.createElement('div');
+  el.className   = `ask-msg ${role}`;
+  el.textContent = text;
+  const log = document.getElementById('ask-log');
+  log.append(el);
+  log.scrollTop = log.scrollHeight;
+  return el;
+}
+
+window.clearAskNote = function() {
+  askNote = null;
+  document.getElementById('ask-note').style.display = 'none';
+};
+
+window.askDoubt = async function(e) {
+  e.preventDefault();
+  if (!currentUser) { openModal('login'); return; }
+  const input    = document.getElementById('ask-input');
+  const btn      = document.getElementById('ask-btn');
+  const question = input.value.trim();
+  if (!question || btn.disabled) return;
+
+  const history  = askHistory; // logging out or switching note starts a new list
+  btn.disabled   = true;
+  input.value    = '';
+  const asked    = addAskMessage('student', question);
+  const reply    = addAskMessage('helper', 'Thinking...');
+  try {
+    const { answer, left } = await api('/ask', { method: 'POST', body: { question, history: history.slice(-6), noteId: askNote?.id } });
+    reply.textContent = answer;
+    asked.scrollIntoView({ block: 'nearest' });
+    history.push({ role: 'student', text: question }, { role: 'helper', text: answer });
+    if (left <= 5) showToast('💡', `${left} question${left!==1?'s':''} left today`, '#fbbf24');
+  } catch(err) {
+    asked.remove();
+    reply.remove();
+    input.value = question;
+    showToast('❌', err.message, '#fb7185');
+  } finally {
+    btn.disabled = false;
+  }
 };
 
 // ── DELETE ────────────────────────────────────────────────────
@@ -459,4 +574,6 @@ const obs = new IntersectionObserver(entries => {
 document.querySelectorAll('.reveal').forEach(el => obs.observe(el));
 
 // ── INIT ──────────────────────────────────────────────────────
-refreshAll();
+// Notes load once Firebase says who is logged in (see AUTH STATE).
+const sharedNote = new URLSearchParams(location.search).get('note');
+if (sharedNote) openNote(sharedNote);

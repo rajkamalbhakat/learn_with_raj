@@ -15,6 +15,7 @@
   <div class="nav-links">
     <a href="#search">Browse</a>
     <a href="#upload">Upload</a>
+    <a href="#ask">Ask AI</a>
     <a href="#community">Community</a>
   </div>
   <div class="nav-actions">
@@ -62,7 +63,13 @@
     <button class="search-btn" onclick="filterNotes()">Search</button>
   </div>
 
-  <div class="filter-row">
+  <div class="filter-row" id="view-row" style="display:none">
+    <button class="view-chip active" onclick="showView(this,'')">All notes</button>
+    <button class="view-chip" onclick="showView(this,'saved')">🔖 Saved</button>
+    <button class="view-chip" onclick="showView(this,'mine')">📤 My notes</button>
+  </div>
+
+  <div class="filter-row" id="subject-row">
     <button class="filter-chip active" onclick="filterBySubject(this,'')">All</button>
     <button class="filter-chip" onclick="filterBySubject(this,'DSA')">DSA</button>
     <button class="filter-chip" onclick="filterBySubject(this,'Physics')">Physics</button>
@@ -87,7 +94,7 @@
   <div class="notes-grid" id="notes-grid" style="display:none"></div>
   <button class="btn btn-ghost" id="load-more" style="display:none;margin:1.5rem auto 0" onclick="loadMore()">Load more</button>
   <div id="no-notes" style="display:none;text-align:center;padding:3rem;color:var(--text3)">
-    <div style="font-size:3rem;margin-bottom:1rem">📭</div>No notes found. Be the first to upload!
+    <div style="font-size:3rem;margin-bottom:1rem">📭</div><span id="no-notes-text">No notes found.</span>
   </div>
 </section>
 
@@ -162,6 +169,26 @@
         style="width:100%;padding:13px;margin-top:1.5rem;font-size:15px;border-radius:10px"
         onclick="uploadNote()">Publish Notes</button>
     </div>
+  </div>
+</section>
+
+<!-- ASK AI -->
+<section class="ask-section reveal" id="ask">
+  <div class="section-label">AI Study Helper</div>
+  <div class="section-title">Ask Your Doubt</div>
+  <p class="section-sub">Stuck on a topic? Ask in English, Hindi or any language you like.</p>
+  <div class="ask-box">
+    <div class="ask-note" id="ask-note" style="display:none">
+      <span id="ask-note-title"></span>
+      <button class="icon-btn" onclick="clearAskNote()" title="Stop asking about this note">✕</button>
+    </div>
+    <div class="ask-log" id="ask-log" aria-live="polite"></div>
+    <form class="ask-form" onsubmit="askDoubt(event)">
+      <textarea class="form-textarea" id="ask-input" maxlength="2000" required aria-label="Your doubt"
+        placeholder="e.g. What is the difference between a stack and a queue?"></textarea>
+      <button class="btn btn-primary" id="ask-btn">Ask</button>
+    </form>
+    <p class="ask-hint">Answers come from Google Gemini and can be wrong, so check important ones. Don't type private details.</p>
   </div>
 </section>
 

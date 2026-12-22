@@ -49,9 +49,19 @@ create table if not exists ratings (
   primary key (note_id, user_id)
 );
 
--- Supabase exposes public tables through its own web API. With row level security
--- on and no policies, that route is closed and only our server can use the tables.
-alter table users   enable row level security;
-alter table uploads enable row level security;
-alter table notes   enable row level security;
-alter table ratings enable row level security;
+-- Notes people keep for later.
+create table if not exists saves (
+  user_id    text not null references users(id) on delete cascade,
+  note_id    uuid not null references notes(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (user_id, note_id)
+);
+create index if not exists saves_note_idx on saves (note_id);
+
+-- Counts questions to the AI helper, to keep the Gemini bill under control.
+create table if not exists ai_usage (
+  day     date not null default current_date,
+  user_id text not null references users(id) on delete cascade,
+  count   integer not null default 0,
+  primary key (day, user_id)
+);

@@ -1,13 +1,14 @@
 # Learn with Raj
 
-Students upload, find, rate and download study notes. Live at https://learn-with-raj.vercel.app
+Students upload, find, rate, save and download study notes, and ask an AI helper their doubts. Live at https://learn-with-raj.vercel.app
 
 | Part | Where |
 | --- | --- |
 | Website | `public/` |
 | API (Express, runs on Vercel) | `api/`, `server/` |
-| Database (Supabase Postgres) | `db/schema.sql` |
-| Uploaded files | Private `note-files` bucket in Supabase Storage |
+| Database (Neon Postgres) | `db/schema.sql` |
+| Uploaded files | Private Vercel Blob store |
+| AI helper (Google Gemini) | `server/ai.js` |
 | Login | Firebase Authentication |
 
 ## Run it on your computer
@@ -21,26 +22,26 @@ npm run dev
 
 Open http://localhost:3000. You do not need any keys: this uses a small local database and keeps files in `.data/`. Logging in uses the real Firebase project.
 
+To try the AI helper too, copy `.env.example` to `.env` and add a Gemini key.
+
 Run the tests with `npm test`.
 
-## Connect the live site (once)
+## How the live site is connected
 
-1. In Supabase, open your project and collect:
-   - **Connect > Transaction pooler**: the connection string. Replace `[YOUR-PASSWORD]` with your database password.
-   - **Project Settings > API Keys**: the secret key.
-   - The project URL, `https://<project>.supabase.co`.
-2. In Vercel, open the project's **Settings > Environment Variables** and add:
+Everything is in the `learn-with-raj` project on Vercel. Each deploy creates any missing tables by itself.
 
-   | Name | Value |
-   | --- | --- |
-   | `DATABASE_URL` | the connection string |
-   | `SUPABASE_URL` | the project URL |
-   | `SUPABASE_SECRET_KEY` | the secret key |
+- **Storage** tab: the `learn-with-raj-db` database (Neon) and the `learn-with-raj-blob` file store. Vercel fills in their keys. Preview deploys get their own copy of the database, but share the file store.
+- **Environment Variables**: `GEMINI_API_KEY` turns on the AI helper. Without it, the rest of the site still works. `GEMINI_MODEL` is optional and defaults to `gemini-flash-latest`.
 
-3. Redeploy. The deploy creates the tables and the file bucket by itself.
-4. Open `/api/health` on the site. It shows `{"ok":true}` when everything is connected.
+Open `/api/health` on the site to check the database. It shows `{"ok":true}` when it is connected.
 
-Never put the connection string or the secret key in `public/`, in a commit or in a chat.
+Never put a key in `public/`, in a commit or in a chat.
+
+## Limits
+
+- 20 MB per file and 30 uploads per person per day.
+- 20 AI questions per person per day, and 300 for the whole site. Change these at the top of `server/app.js`.
+- The free plans hold about 1 GB of files and 1 GB of data.
 
 ## API
 
@@ -49,11 +50,14 @@ Routes marked 🔒 need the header `Authorization: Bearer <Firebase ID token>`.
 | Route | What it does |
 | --- | --- |
 | `GET /api/health` | Checks the database connection |
-| `GET /api/notes?q=&subject=&sort=&page=` | Searches notes. `sort` is `newest`, `downloads` or `rating` |
+| `GET /api/notes?q=&subject=&sort=&view=&page=` | Searches notes. `sort` is `newest`, `downloads` or `rating`. `view` is `saved` or `mine` 🔒 |
+| `GET /api/notes/:id` | One note with its details |
 | `GET /api/stats` | Totals for the home page |
 | `GET /api/leaderboard` | Top uploaders and most downloaded notes |
 | `POST /api/uploads` 🔒 | Checks the file and returns an upload link |
 | `POST /api/notes` 🔒 | Publishes an uploaded file as a note |
 | `DELETE /api/notes/:id` 🔒 | Deletes your own note and its file |
 | `PUT /api/notes/:id/rating` 🔒 | Rates a note from 1 to 5, once per person |
+| `PUT` or `DELETE /api/notes/:id/save` 🔒 | Saves a note for later, or removes it |
+| `POST /api/ask` 🔒 | Asks the AI helper a question |
 | `POST /api/notes/:id/download` | Counts the download and returns a link that works for 5 minutes |

@@ -2,10 +2,12 @@ import { randomUUID } from 'node:crypto';
 import express from 'express';
 import { HttpError } from './errors.js';
 import { MAX_FILE_SIZE } from './files.js';
-import { listInput, noteInput, starsInput, uploadInput, uuid } from './validate.js';
+import { askInput, listInput, noteInput, starsInput, uploadInput, uuid } from './validate.js';
 
 const PAGE_SIZE = 24;
 const UPLOADS_PER_DAY = 30;
+const QUESTIONS_PER_DAY = 20;
+const QUESTIONS_PER_DAY_SITE = 300;
 
 const SORTS = {
   newest: 'n.created_at desc, n.id',
@@ -13,29 +15,35 @@ const SORTS = {
   rating: 'coalesce(r.stars, 0) desc, r.count desc nulls last, n.created_at desc, n.id',
 };
 
+// $1 is the visitor's user id, or null when they are not logged in.
 const NOTE_SELECT = `
   select n.id, n.title, n.subject, n.topic, n.university, n.semester, n.description, n.tags,
          n.mime, n.file_name as "fileName", n.downloads, n.created_at as "createdAt",
          n.author_id as "authorId", u.name as author,
-         coalesce(r.stars, 0)::float8 as stars, coalesce(r.count, 0)::int as "ratingCount"
+         coalesce(r.stars, 0)::float8 as stars, coalesce(r.count, 0)::int as "ratingCount",
+         exists (select 1 from saves s where s.note_id = n.id and s.user_id = $1) as saved
   from notes n
   join users u on u.id = n.author_id
   left join (select note_id, avg(stars) as stars, count(*) as count from ratings group by note_id) r
     on r.note_id = n.id`;
 
-export function createApp({ db, files, verifyToken }) {
+export function createApp({ db, files, verifyToken, askAi }) {
   const app = express();
   app.disable('x-powered-by');
   app.use('/api', (req, res, next) => {
     res.set('Cache-Control', 'no-store');
     next();
   });
-  app.use('/api', express.json({ limit: '50kb' }));
+  app.use('/api', express.json({ limit: '500kb' }));
+
+  async function readUser(req) {
+    const token = /^Bearer (.+)$/.exec(req.get('authorization') ?? '')?.[1];
+    return token ? verifyToken(token) : null;
+  }
 
   async function requireUser(req, res, next) {
-    const token = /^Bearer (.+)$/.exec(req.get('authorization') ?? '')?.[1];
-    if (!token) throw new HttpError(401, 'Please log in first.');
-    const user = await verifyToken(token);
+    const user = await readUser(req);
+    if (!user) throw new HttpError(401, 'Please log in first.');
     // A token without a name must not overwrite a name saved earlier.
     await db.query(
       `insert into users (id, name) values ($1, coalesce(nullif($2, ''), 'Student'))
@@ -52,18 +60,29 @@ export function createApp({ db, files, verifyToken }) {
   });
 
   app.get('/api/notes', async (req, res) => {
-    const { q, subject, sort, page } = listInput(req.query);
-    const where = `where ($1 = '' or n.subject = $1) and ($2 = '' or
-      concat_ws(' ', n.title, n.topic, n.subject, n.university, array_to_string(n.tags, ' ')) ilike $3)`;
-    const pattern = `%${q.replace(/[\\%_]/g, '\\$&')}%`;
+    const { q, subject, sort, view, page } = listInput(req.query);
+    const user = await readUser(req);
+    if ((view === 'mine' || view === 'saved') && !user) throw new HttpError(401, 'Please log in first.');
+    const only = {
+      mine: 'and n.author_id = $1',
+      saved: 'and exists (select 1 from saves s where s.note_id = n.id and s.user_id = $1)',
+    };
+    const where = `where ($2 = '' or n.subject = $2) and ($3 = '' or
+      concat_ws(' ', n.title, n.topic, n.subject, n.university, array_to_string(n.tags, ' ')) ilike $4)
+      ${Object.hasOwn(only, view) ? only[view] : ''}`;
+    const filters = [user?.id ?? null, subject, q, `%${q.replace(/[\\%_]/g, '\\$&')}%`];
     const order = Object.hasOwn(SORTS, sort) ? SORTS[sort] : SORTS.newest;
     const [list, count] = await Promise.all([
-      db.query(`${NOTE_SELECT} ${where} order by ${order} limit $4 offset $5`,
-        [subject, q, pattern, PAGE_SIZE, (page - 1) * PAGE_SIZE]),
-      db.query(`select count(*)::int as total from notes n ${where}`, [subject, q, pattern]),
+      db.query(`${NOTE_SELECT} ${where} order by ${order} limit $5 offset $6`, [...filters, PAGE_SIZE, (page - 1) * PAGE_SIZE]),
+      db.query(`select count(*)::int as total, $1::text as visitor from notes n ${where}`, filters),
     ]);
     const { total } = count.rows[0];
     res.json({ notes: list.rows, total, page, hasMore: page * PAGE_SIZE < total });
+  });
+
+  app.get('/api/notes/:id', async (req, res) => {
+    const user = await readUser(req);
+    res.json(await getNote(uuid(req.params.id), user?.id));
   });
 
   app.get('/api/stats', async (req, res) => {
@@ -94,7 +113,7 @@ export function createApp({ db, files, verifyToken }) {
     if (used.rows[0].count >= UPLOADS_PER_DAY) throw new HttpError(429, 'You have reached today\'s upload limit. Try again tomorrow.');
 
     const path = `${randomUUID()}.${file.ext}`;
-    const url = await files.uploadUrl(path);
+    const url = await files.uploadUrl(path, file.mime);
     const { rows } = await db.query(
       'insert into uploads (user_id, path, file_name, mime, size) values ($1, $2, $3, $4, $5) returning id',
       [req.user.id, path, file.fileName, file.mime, file.size]);
@@ -118,7 +137,7 @@ export function createApp({ db, files, verifyToken }) {
       [note.uploadId, req.user.id, note.title, note.subject, note.topic, note.university,
         note.semester, note.description, note.tags, size]);
     if (!rows.length) throw new HttpError(409, 'This file is already published.');
-    res.status(201).json(await getNote(rows[0].id));
+    res.status(201).json(await getNote(rows[0].id, req.user.id));
   });
 
   app.delete('/api/notes/:id', requireUser, async (req, res) => {
@@ -150,7 +169,47 @@ export function createApp({ db, files, verifyToken }) {
       `insert into ratings (note_id, user_id, stars) values ($1, $2, $3)
        on conflict (note_id, user_id) do update set stars = excluded.stars, updated_at = now()`,
       [id, req.user.id, stars]);
-    res.json(await getNote(id));
+    res.json(await getNote(id, req.user.id));
+  });
+
+  app.put('/api/notes/:id/save', requireUser, async (req, res) => {
+    const id = uuid(req.params.id);
+    await getNote(id);
+    await db.query('insert into saves (user_id, note_id) values ($1, $2) on conflict do nothing', [req.user.id, id]);
+    res.status(204).end();
+  });
+
+  app.delete('/api/notes/:id/save', requireUser, async (req, res) => {
+    await db.query('delete from saves where user_id = $1 and note_id = $2', [req.user.id, uuid(req.params.id)]);
+    res.status(204).end();
+  });
+
+  app.post('/api/ask', requireUser, async (req, res) => {
+    if (!askAi) throw new HttpError(503, 'The AI helper is not set up yet.');
+    const { question, history, noteId } = askInput(req.body);
+    let note = null;
+    if (noteId) {
+      const { title, subject, topic, description, tags } = await getNote(noteId);
+      note = { title, subject, topic, description, tags };
+    }
+
+    const site = await db.query('select coalesce(sum(count), 0)::int as count from ai_usage where day = current_date');
+    if (site.rows[0].count >= QUESTIONS_PER_DAY_SITE) throw new HttpError(429, 'The AI helper is resting for today. Try again tomorrow.');
+    // Counted before asking, so questions sent at the same moment cannot pass the limit.
+    const used = await db.query(
+      `insert into ai_usage (user_id, count) values ($1, 1)
+       on conflict (day, user_id) do update set count = ai_usage.count + 1 where ai_usage.count < $2
+       returning count`, [req.user.id, QUESTIONS_PER_DAY]);
+    if (!used.rows.length) throw new HttpError(429, `You can ask ${QUESTIONS_PER_DAY} questions a day. Try again tomorrow.`);
+
+    try {
+      const answer = await askAi({ question, history, note });
+      res.json({ answer, left: QUESTIONS_PER_DAY - used.rows[0].count });
+    } catch (err) {
+      console.error('AI helper failed:', err);
+      await db.query('update ai_usage set count = count - 1 where day = current_date and user_id = $1 and count > 0', [req.user.id]);
+      throw new HttpError(502, 'The AI helper could not answer right now. Please try again in a minute.');
+    }
   });
 
   if (files.local) {
@@ -178,8 +237,8 @@ export function createApp({ db, files, verifyToken }) {
     res.status(500).json({ error: 'Something went wrong. Please try again.' });
   });
 
-  async function getNote(id) {
-    const { rows } = await db.query(`${NOTE_SELECT} where n.id = $1`, [id]);
+  async function getNote(id, userId = null) {
+    const { rows } = await db.query(`${NOTE_SELECT} where n.id = $2`, [userId, id]);
     if (!rows.length) throw new HttpError(404, 'Note not found.');
     return rows[0];
   }

@@ -6,12 +6,11 @@ const schemaFile = new URL('../db/schema.sql', import.meta.url);
 export function connectPostgres(url) {
   const parsed = new URL(url);
   const local = ['localhost', '127.0.0.1'].includes(parsed.hostname);
-  // Supabase signs its database certificate with its own authority, which Node does not
-  // know. The connection is encrypted, the same as Postgres's sslmode=require.
+  // The ssl option below decides this, and it also checks the server's certificate.
   parsed.searchParams.delete('sslmode');
   const pool = new pg.Pool({
     connectionString: parsed.toString(),
-    ssl: local ? false : { rejectUnauthorized: false },
+    ssl: !local,
     max: 3,
     connectionTimeoutMillis: 8000,
   });

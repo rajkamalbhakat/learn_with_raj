@@ -46,6 +46,19 @@ export function noteInput(body = {}) {
   };
 }
 
+export function askInput(body = {}) {
+  const history = body.history ?? [];
+  if (!Array.isArray(history)) throw new HttpError(400, 'History must be a list.');
+  return {
+    question: text(body.question, 'Your question', 2000, true),
+    noteId: body.noteId ? uuid(body.noteId) : null,
+    history: history.slice(-6).map(turn => {
+      if (turn?.role !== 'student' && turn?.role !== 'helper') throw new HttpError(400, 'History is not valid.');
+      return { role: turn.role, text: text(turn.text, 'Each message', 20000, true) };
+    }),
+  };
+}
+
 export function starsInput(body = {}) {
   if (!Number.isInteger(body.stars) || body.stars < 1 || body.stars > 5) {
     throw new HttpError(400, 'Choose a whole number from 1 to 5.');
@@ -60,6 +73,7 @@ export function listInput(query) {
     q: one(query.q).slice(0, 100),
     subject: one(query.subject),
     sort: one(query.sort),
+    view: one(query.view),
     page: Number.isInteger(page) && page >= 1 && page <= 10000 ? page : 1,
   };
 }

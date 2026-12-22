@@ -1,8 +1,7 @@
 import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { createClient } from '@supabase/supabase-js';
+import { BlobNotFoundError, del, head, issueSignedToken, presignUrl } from '@vercel/blob';
 
-export const BUCKET = 'note-files';
 export const MAX_FILE_SIZE = 20 * 1024 * 1024;
 export const FILE_TYPES = {
   pdf: 'application/pdf',
@@ -12,42 +11,31 @@ export const FILE_TYPES = {
   txt: 'text/plain',
 };
 
-// Files go straight from the browser to Supabase with a one-time link, because
+// Files go straight from the browser to Vercel Blob with a one-time link, because
 // Vercel does not accept request bodies over 4.5 MB.
-export function supabaseFiles(url, key) {
-  const client = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
-  const bucket = client.storage.from(BUCKET);
-  const unwrap = ({ data, error }) => {
-    if (error) throw error;
-    return data;
-  };
+export function blobFiles() {
+  async function signedUrl(operation, pathname, minutes, limits = {}) {
+    const validUntil = Date.now() + minutes * 60_000;
+    const token = await issueSignedToken({ pathname, operations: [operation], validUntil, ...limits });
+    const { presignedUrl } = await presignUrl(token, { operation, pathname, access: 'private', validUntil, ...limits });
+    return presignedUrl;
+  }
   return {
-    async setup() {
-      const options = {
-        public: false,
-        fileSizeLimit: MAX_FILE_SIZE,
-        allowedMimeTypes: [...new Set(Object.values(FILE_TYPES))],
-      };
-      const buckets = unwrap(await client.storage.listBuckets());
-      const exists = buckets.some(b => b.name === BUCKET);
-      unwrap(await (exists ? client.storage.updateBucket(BUCKET, options) : client.storage.createBucket(BUCKET, options)));
-    },
-    async uploadUrl(filePath) {
-      return unwrap(await bucket.createSignedUploadUrl(filePath)).signedUrl;
-    },
+    uploadUrl: (filePath, mime) => signedUrl('put', filePath, 15, {
+      allowedContentTypes: [mime],
+      maximumSizeInBytes: MAX_FILE_SIZE,
+    }),
+    downloadUrl: filePath => signedUrl('get', filePath, 5),
     async size(filePath) {
-      const { data, error } = await bucket.info(filePath);
-      if (error) {
-        if ([400, 404].includes(Number(error.status ?? error.statusCode))) return null;
-        throw error;
+      try {
+        return (await head(filePath)).size;
+      } catch (err) {
+        if (err instanceof BlobNotFoundError) return null;
+        throw err;
       }
-      return data.size ?? data.metadata?.size ?? null;
-    },
-    async downloadUrl(filePath) {
-      return unwrap(await bucket.createSignedUrl(filePath, 300)).signedUrl;
     },
     async remove(paths) {
-      if (paths.length) unwrap(await bucket.remove(paths));
+      if (paths.length) await del(paths);
     },
   };
 }
@@ -62,7 +50,6 @@ export function localFiles(dir) {
   const url = filePath => `/api/local-files/${filePath}`;
   return {
     local: true,
-    async setup() {},
     async uploadUrl(filePath) { return url(filePath); },
     async downloadUrl(filePath) { return url(filePath); },
     async size(filePath) {

@@ -11,6 +11,7 @@ import { localFiles } from '../server/files.js';
 
 const PROJECT = 'test-project';
 let db, dir, server, base, keys, otherKeys;
+let askAi = async () => 'An answer';
 
 before(async () => {
   keys = await generateKeyPair('RS256');
@@ -21,7 +22,7 @@ before(async () => {
   db = process.env.TEST_DATABASE_URL ? connectPostgres(process.env.TEST_DATABASE_URL) : await connectLocal();
   await applySchema(db);
   await applySchema(db); // deploys run it again and again
-  const app = createApp({ db, files: localFiles(dir), verifyToken: firebaseVerifier(PROJECT, createLocalJWKSet({ keys: [jwk] })) });
+  const app = createApp({ db, files: localFiles(dir), verifyToken: firebaseVerifier(PROJECT, createLocalJWKSet({ keys: [jwk] })), askAi: input => askAi(input) });
   server = await new Promise(resolve => { const s = app.listen(0, () => resolve(s)); });
   base = `http://localhost:${server.address().port}`;
 });
@@ -174,4 +175,45 @@ test('errors are plain JSON', async () => {
   const res = await fetch(`${base}/api/uploads`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{bad' });
   assert.equal(res.status, 400);
   assert.ok((await res.json()).error);
+});
+
+test('saved notes and my notes belong to one person', async () => {
+  const a = await publish('a', { title: 'From A' });
+  await publish('b', { title: 'From B' });
+  const titles = async (view, as) => (await call('GET', `/api/notes?view=${view}`, { as })).body.notes.map(n => n.title);
+  assert.equal((await call('GET', '/api/notes?view=mine')).status, 401);
+  assert.equal((await call('PUT', `/api/notes/${a.id}/save`)).status, 401);
+  assert.equal((await call('PUT', `/api/notes/${a.id}/save`, { as: 'b' })).status, 204);
+  assert.equal((await call('PUT', `/api/notes/${a.id}/save`, { as: 'b' })).status, 204);
+  assert.deepEqual(await titles('saved', 'b'), ['From A']);
+  assert.deepEqual(await titles('saved', 'a'), []);
+  assert.deepEqual(await titles('mine', 'b'), ['From B']);
+  assert.equal((await call('GET', `/api/notes/${a.id}`, { as: 'b' })).body.saved, true);
+  assert.equal((await call('GET', `/api/notes/${a.id}`)).body.saved, false);
+  await call('DELETE', `/api/notes/${a.id}/save`, { as: 'b' });
+  assert.deepEqual(await titles('saved', 'b'), []);
+});
+
+test('the AI helper needs a login, sees the note, and has a daily limit', async () => {
+  const note = await publish('a', { title: 'Heaps' });
+  let seen;
+  askAi = async input => { seen = input; return 'Because'; };
+  assert.equal((await call('POST', '/api/ask', { body: { question: 'Why?' } })).status, 401);
+  assert.equal((await call('POST', '/api/ask', { as: 'b', body: { question: ' ' } })).status, 400);
+  assert.equal((await call('POST', '/api/ask', { as: 'b', body: { question: 'x', history: [{ role: 'system', text: 'x' }] } })).status, 400);
+  const first = await call('POST', '/api/ask', { as: 'b', body: { question: 'Why?', noteId: note.id, history: [{ role: 'student', text: 'Hi' }] } });
+  assert.deepEqual(first.body, { answer: 'Because', left: 19 });
+  assert.equal(seen.note.title, 'Heaps');
+  assert.equal(seen.history.length, 1);
+
+  askAi = async () => { throw new Error('down'); };
+  const failed = await call('POST', '/api/ask', { as: 'b', body: { question: 'Why?' } });
+  assert.equal(failed.status, 502);
+  assert.ok(!failed.body.error.includes('down'));
+
+  askAi = async () => 'ok';
+  const rest = await Promise.all(Array.from({ length: 22 }, () => call('POST', '/api/ask', { as: 'b', body: { question: 'Why?' } })));
+  assert.equal(rest.filter(r => r.status === 200).length, 19); // the failed question was given back
+  assert.equal(rest.filter(r => r.status === 429).length, 3);
+  assert.equal((await call('POST', '/api/ask', { as: 'c', body: { question: 'Why?' } })).status, 200);
 });

@@ -5,6 +5,8 @@
 
 import { createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult, updateProfile } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js";
 import { api, auth, canLoginWithoutPopup, esc, plural, showToast } from "./shared.js";
+import { showExtras } from "./extras.js";
+import { loadRequests, render as renderRequests } from "./requests.js";
 import { photosToPdf, shrinkPhoto } from "./photos.js";
 
 const provider = new GoogleAuthProvider();
@@ -13,6 +15,10 @@ const provider = new GoogleAuthProvider();
 let currentUser    = null;
 let isAdmin        = false; // only decides which buttons show: the server checks every request
 let shownNotes     = [];
+let shownPapers    = [];
+let papersPage     = 1;
+let latestPapers   = 0;
+let answering      = null; // the request this upload answers
 let currentPage    = 1;
 let latestRequest  = 0;
 let selectedFile   = null; // one PDF or text file, or else:
@@ -64,8 +70,9 @@ function showAdmin(admin, questionsPerDay) {
   isAdmin = admin;
   document.getElementById('admin-link').style.display = admin ? '' : 'none';
   document.getElementById('ask-limit').textContent    = questionsPerDay;
-  if (changed) renderNotes();
+  if (changed) { renderNotes(); renderPapers(); renderRequests(); }
 }
+window.isSiteOwner = () => isAdmin;
 
 // ── AUTH MODAL ────────────────────────────────────────────────
 window.openModal = function(type) {
@@ -278,9 +285,14 @@ window.uploadNote = async function() {
   const tagsRaw = document.getElementById('note-tags').value.trim();
   const tags    = tagsRaw ? tagsRaw.split(',').map(t => t.trim()).filter(Boolean) : [];
 
-  if (!title)   { showToast('Please enter a title', '#fbbf24'); return; }
+  const paper   = isPaper();
+  const year    = Number(document.getElementById('note-year').value.trim());
+
+  if (!title && !paper) { showToast('Please enter a title', '#fbbf24'); return; }
   if (!subject) { showToast(isNewSubject() ? 'Please type the new subject' : 'Please select a subject', '#fbbf24'); return; }
-  if (!topic)   { showToast('Please enter a topic', '#fbbf24'); return; }
+  if (!topic && !paper) { showToast('Please enter a topic', '#fbbf24'); return; }
+  if (paper && !uni) { showToast('Please enter the university', '#fbbf24'); return; }
+  if (paper && !/^\d{4}$/.test(year)) { showToast('Please enter the year of the exam, such as 2024', '#fbbf24'); return; }
 
   const btn = document.getElementById('publish-btn');
   btn.textContent = 'Uploading...';
@@ -288,26 +300,29 @@ window.uploadNote = async function() {
 
   try {
     // Get an upload link, send the file to it, then publish the note
-    const file   = await fileToUpload(title);
+    const file   = await fileToUpload(title || `${subject} ${year}`);
     const upload = await api('/uploads', { method: 'POST', body: { fileName: file.name, size: file.size } });
     const sent   = await fetch(upload.url, { method: 'PUT', headers: { 'Content-Type': upload.mime }, body: file });
     if (!sent.ok) throw new Error('The file could not be sent. Please try again.');
 
     await api('/notes', { method: 'POST', body: {
-      uploadId: upload.uploadId, title, subject, topic,
+      uploadId: upload.uploadId, title, subject, topic: paper ? '' : topic,
+      kind: paper ? 'paper' : 'note', examYear: paper ? year : undefined, requestId: answering?.id,
       university: uni, semester: sem, description: desc, videoLink: video, tags
     } });
 
-    showToast('Notes published! Everyone can find them now.', '#4ade80');
+    showToast(paper ? 'Paper published! Everyone can find it now.' : 'Notes published! Everyone can find them now.', '#4ade80');
 
     // Reset form
-    ['note-title','note-topic','note-university','note-desc','note-tags','note-video'].forEach(id => document.getElementById(id).value = '');
+    ['note-title','note-topic','note-university','note-desc','note-tags','note-video','note-year'].forEach(id => document.getElementById(id).value = '');
     document.getElementById('note-subject').value  = '';
     document.getElementById('new-subject').value   = '';
     showNewSubject();
     document.getElementById('note-semester').value = '';
     clearFiles();
     showFiles();
+    setKind('note');
+    setAnswering(null);
 
     refreshAll();
 
@@ -360,6 +375,9 @@ window.loadMore = () => loadNotes(currentPage + 1);
 
 function refreshAll() {
   loadNotes();
+  loadPapers();
+  loadUniversities();
+  loadRequests();
   loadSubjects();
   loadStats();
   loadLeaderboard();
@@ -385,6 +403,9 @@ async function loadSubjects() {
   [...select.options].slice(1).forEach(o => { if (o !== addNew) o.remove(); });
   addNew.before(...subjects.map(s => new Option(s, s)));
   if (keep !== null) select.value = subjects.includes(keep) ? keep : '';
+
+  document.getElementById('subject-names').replaceChildren(...subjects.map(s => new Option(s, s)));
+  fillFilter('paper-subject', subjects);
 }
 
 function isNewSubject() {
@@ -399,6 +420,90 @@ document.getElementById('note-subject').addEventListener('change', () => {
   showNewSubject();
   if (isNewSubject()) document.getElementById('new-subject').focus();
 });
+
+// ── PREVIOUS YEAR PAPERS ──────────────────────────────────────
+async function loadPapers(page = 1) {
+  const request = ++latestPapers;
+  try {
+    const params = new URLSearchParams({
+      kind: 'paper', sort: 'year', page,
+      university: document.getElementById('paper-university').value,
+      subject: document.getElementById('paper-subject').value,
+    });
+    const data = await api(`/notes?${params}`);
+    if (request !== latestPapers) return; // a newer filter has started
+    const seen  = new Set(shownPapers.map(n => n.id));
+    shownPapers = page === 1 ? data.notes : [...shownPapers, ...data.notes.filter(n => !seen.has(n.id))];
+    papersPage  = page;
+    document.getElementById('papers-more').hidden = !data.hasMore;
+    document.getElementById('no-papers').hidden   = shownPapers.length > 0;
+    renderPapers();
+  } catch(e) {
+    console.error(e);
+    if (request === latestPapers) showToast(`Could not load papers. ${e.message}`, '#fb7185');
+  }
+}
+
+function renderPapers() {
+  document.getElementById('papers-grid').innerHTML = shownPapers.map(noteCard).join('');
+}
+
+async function loadUniversities() {
+  try {
+    const names = await api('/universities');
+    fillFilter('paper-university', names);
+    document.getElementById('university-names').replaceChildren(...names.map(name => new Option(name, name)));
+  } catch(e) { console.error(e); }
+}
+
+// Keeps the first option ("All ...") and the current choice
+function fillFilter(id, names) {
+  const select = document.getElementById(id);
+  const keep   = select.value;
+  select.replaceChildren(select.options[0], ...names.map(name => new Option(name, name)));
+  select.value = names.includes(keep) ? keep : '';
+  if (select.value !== keep) loadPapers(); // the last paper of that choice is gone
+}
+
+['paper-university', 'paper-subject'].forEach(id => document.getElementById(id).addEventListener('change', () => loadPapers()));
+document.getElementById('papers-more').addEventListener('click', () => loadPapers(papersPage + 1));
+document.getElementById('add-paper').addEventListener('click', () => {
+  setKind('paper');
+  document.getElementById('upload').scrollIntoView();
+});
+
+// ── WHAT IS BEING UPLOADED ────────────────────────────────────
+const isPaper = () => document.querySelector('[name="note-kind"]:checked').value === 'paper';
+
+function setKind(kind) {
+  document.querySelector(`[name="note-kind"][value="${kind}"]`).checked = true;
+  showKind();
+}
+function showKind() { document.getElementById('upload-form').classList.toggle('is-paper', isPaper()); }
+document.querySelectorAll('[name="note-kind"]').forEach(radio => radio.addEventListener('change', showKind));
+showKind(); // the browser may bring back an earlier choice after a refresh
+
+function setAnswering(request) {
+  answering = request;
+  document.getElementById('answering').hidden = !request;
+  document.getElementById('answering-title').textContent = request ? `Answering the request: ${request.title}` : '';
+}
+document.getElementById('answering-clear').addEventListener('click', () => setAnswering(null));
+
+window.answerRequest = function(request) {
+  if (!currentUser) { openModal('login'); return; }
+  setAnswering(request);
+  document.getElementById('note-title').value = request.title;
+  const select = document.getElementById('note-subject');
+  const known  = [...select.options].find(o => o.value && o.value.toLowerCase() === request.subject.toLowerCase());
+  if (known) select.value = known.value;
+  else if (request.subject) {
+    document.getElementById('new-subject-option').selected = true;
+    document.getElementById('new-subject').value = request.subject;
+  } else select.value = '';
+  showNewSubject();
+  document.getElementById('upload').scrollIntoView();
+};
 
 // ── STATS ─────────────────────────────────────────────────────
 async function loadStats() {
@@ -438,16 +543,22 @@ function fileKind(mime) {
 }
 
 function renderNotes() {
-  document.getElementById('notes-grid').innerHTML = shownNotes.map(n => {
+  document.getElementById('notes-grid').innerHTML = shownNotes.map(noteCard).join('');
+}
+
+const findShown = id => shownNotes.find(n => n.id === id) ?? shownPapers.find(n => n.id === id);
+
+function noteCard(n) {
     const mine = currentUser?.uid === n.authorId;
     return `
     <article class="note-card" data-subject="${esc(n.subject)}">
       <button class="note-cover" onclick="openNote('${n.id}')">
         <span class="note-label">
           ${n.pinned ? '<span class="note-pin">Pinned</span>' : ''}
+          ${n.kind === 'paper' ? `<span class="note-pin">Paper ${n.examYear}</span>` : ''}
           <span class="note-title hand">${esc(n.title)}</span>
           <span class="note-line"><b>Subject</b>${esc(n.subject)}</span>
-          <span class="note-line"><b>Topic</b>${esc(n.topic)}</span>
+          ${n.topic ? `<span class="note-line"><b>Topic</b>${esc(n.topic)}</span>` : ''}
           <span class="note-line"><b>By</b>${esc(n.author)}</span>
           ${n.university ? `<span class="note-line"><b>College</b>${esc(n.university)}</span>` : ''}
         </span>
@@ -459,11 +570,11 @@ function renderNotes() {
       <div class="note-actions">
         ${n.videoId ? `<button class="link-btn" aria-label="Watch the video" onclick="openNote('${n.id}')">Video</button>` : ''}
         <button class="link-btn" onclick="downloadNote('${n.id}',event)">Download</button>
+        ${n.commentCount ? `<button class="link-btn" onclick="openNote('${n.id}')">${plural(n.commentCount, 'comment')}</button>` : ''}
         <button class="link-btn" onclick="toggleSave('${n.id}',event)">${n.saved ? 'Unsave' : 'Save'}</button>
         ${mine || isAdmin ? `<button class="link-btn danger" onclick="deleteNote('${n.id}',event)">Delete</button>` : ''}
       </div>
     </article>`;
-  }).join('');
 }
 
 let searchTimer;
@@ -531,6 +642,7 @@ window.rateNote = async function(id, stars) {
     showToast(`You rated this ${stars} out of 5.`, '#fbbf24');
     openNote(id);
     loadNotes();
+    loadPapers();
   } catch(err) { showToast(err.message, '#fb7185'); }
 };
 
@@ -538,11 +650,12 @@ window.rateNote = async function(id, stars) {
 window.toggleSave = async function(id, e) {
   e.stopPropagation();
   if (!currentUser) { showToast('Log in to save notes', '#fbbf24'); return; }
-  const note = shownNotes.find(n => n.id === id);
+  const note = findShown(id);
   try {
     await api(`/notes/${id}/save`, { method: note.saved ? 'DELETE' : 'PUT' });
     showToast(note.saved ? 'Removed from saved.' : 'Saved for later!', '#2dd4bf');
     loadNotes();
+    loadPapers();
   } catch(err) { showToast(err.message, '#fb7185'); }
 };
 
@@ -553,7 +666,7 @@ window.openNote = async function(id) {
   catch(err) { showToast(err.message, '#fb7185'); return; }
 
   const facts = [
-    ['Subject', n.subject], ['Topic', n.topic], ['By', n.author], ['College', n.university], ['Semester', n.semester],
+    ['Subject', n.subject], ['Year', n.examYear], ['Topic', n.topic], ['By', n.author], ['College', n.university], ['Semester', n.semester],
     ['Shared', new Date(n.createdAt).toLocaleDateString(undefined, { dateStyle: 'medium' })],
     ['File', `${fileKind(n.mime)}, ${plural(n.downloads, 'download')}`],
     ['Rating', n.ratingCount ? `${n.stars.toFixed(1)} out of 5, from ${plural(n.ratingCount, 'student')}` : 'Not rated yet'],
@@ -571,10 +684,10 @@ window.openNote = async function(id) {
       `<button onclick="rateNote('${n.id}',${i})" aria-label="${i} out of 5">★</button>`).join('')}</div>`}
     <div class="detail-actions">
       <button class="btn btn-primary" onclick="downloadNote('${n.id}',event)">Download</button>
-      <button class="btn btn-ghost" id="detail-ask">Ask a doubt about this</button>
       <button class="btn btn-ghost" id="detail-link">Copy link</button>
-    </div>`;
-  document.getElementById('detail-ask').addEventListener('click', () => {
+    </div>
+    <div id="detail-extras"></div>`;
+  const askAbout = () => {
     askNote    = { id: n.id };
     askHistory = [];
     document.getElementById('ask-log').replaceChildren();
@@ -583,6 +696,9 @@ window.openNote = async function(id) {
     closeModalDirect();
     document.getElementById('ask').scrollIntoView({ behavior: 'smooth' });
     document.getElementById('ask-input').focus({ preventScroll: true });
+  };
+  showExtras(document.getElementById('detail-extras'), n, {
+    thinking: showThinking, onAsk: askAbout, onComment: () => { loadNotes(); loadPapers(); },
   });
   document.getElementById('detail-link').addEventListener('click', async () => {
     const link = `${location.origin}/?note=${n.id}`;
@@ -633,11 +749,11 @@ window.askDoubt = async function(e) {
   showThinking(reply);
   reply.scrollIntoView({ block: 'nearest' });
   try {
-    const { answer, left } = await api('/ask', { method: 'POST', body: { question, history: history.slice(-6), noteId: askNote?.id } });
+    const { answer, left } = await api('/ask', { method: 'POST', body: { question, history: history.slice(-6), noteId: askNote?.id }, timeout: 58_000 });
     reply.textContent = answer;
     asked.scrollIntoView({ block: 'nearest' });
     history.push({ role: 'student', text: question }, { role: 'helper', text: answer });
-    if (left <= 5) showToast(`${left} question${left!==1?'s':''} left today`, '#fbbf24');
+    if (left <= 5) showToast(`${left} AI use${left!==1?'s':''} left today`, '#fbbf24');
   } catch(err) {
     asked.remove();
     reply.remove();
@@ -651,7 +767,7 @@ window.askDoubt = async function(e) {
 // ── DELETE ────────────────────────────────────────────────────
 window.deleteNote = async function(id, e) {
   e.stopPropagation();
-  const note   = shownNotes.find(n => n.id === id);
+  const note   = findShown(id);
   const others = note && note.authorId !== currentUser?.uid;
   if (!confirm(`Delete ${others ? `"${note.title}" by ${note.author}` : 'this note'}? This cannot be undone.`)) return;
   try {
@@ -686,4 +802,4 @@ function animateCount(id, target) {
 // ── INIT ──────────────────────────────────────────────────────
 // Notes load once Firebase says who is logged in (see AUTH STATE).
 const sharedNote = new URLSearchParams(location.search).get('note');
-if (sharedNote) openNote(sharedNote);
+if (sharedNote) auth.authStateReady().then(() => openNote(sharedNote));

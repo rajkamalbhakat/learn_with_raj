@@ -1,6 +1,6 @@
 # Learn with Raj
 
-Students upload, find, rate, save and download study notes, and ask an AI helper their doubts. Live at https://learn-with-raj.vercel.app
+Students upload, find, rate, save and download study notes, and ask an AI helper their doubts. The AI can read a note, summarise it and make a quiz from it. Students can also comment on notes, request notes, share previous year papers and report bad notes. Live at https://learn-with-raj.vercel.app
 
 | Part | Where |
 | --- | --- |
@@ -43,7 +43,7 @@ Never put a key in `public/`, in a commit or in a chat.
 
 ## Admin page
 
-The owner of the site can open `/admin` to pin or delete any note, block users and see the numbers.
+The owner of the site can open `/admin` to check reported notes, pin or delete any note, block users and see the numbers.
 
 Set `ADMIN_EMAIL` in Vercel to the email the owner logs in with, then redeploy. The email must be verified in Firebase: Google logins always are, but an email and password login only counts once its address is verified. Without `ADMIN_EMAIL`, nobody is the owner. Keep the address out of the code, because the server checks it and the page never needs it.
 
@@ -53,7 +53,8 @@ Someone is counted as a user from their first visit to the site while logged in.
 
 - 20 MB per file and 30 uploads per person per day.
 - 40 photos per note. They are made smaller in the browser and joined into one PDF, about 0.3 to 0.5 MB a page.
-- 20 AI questions per person per day, and 300 for the whole site. The owner gets 100, which also count towards the 300. Change these at the top of `server/app.js`.
+- 50 comments, 20 reports and 5 note requests per person per day.
+- 20 AI questions per person per day, and 300 for the whole site. The owner gets 100, which also count towards the 300. A summary or quiz counts as one question for the student who makes it first. After that it is saved in the database and free for everyone, until someone asks for new quiz questions. Change these at the top of `server/app.js`.
 - The free plans hold about 1 GB of files and 1 GB of data.
 
 ## API
@@ -64,19 +65,29 @@ Routes marked 🔒 need the header `Authorization: Bearer <Firebase ID token>`. 
 | --- | --- |
 | `GET /api/health` | Checks the database connection |
 | `GET /api/me` 🔒 | Whether you are the owner or blocked, and your daily AI questions |
-| `GET /api/notes?q=&subject=&sort=&view=&author=&page=` | Searches notes. Pinned notes come first when `sort` is `newest`. `sort` is `newest`, `downloads` or `rating`. `view` is `saved` or `mine` 🔒 |
+| `GET /api/notes?q=&subject=&sort=&view=&author=&kind=&university=&page=` | Searches notes. `kind` is `note` (the default), `paper` for previous year papers, or `all`. Pinned notes come first when `sort` is `newest`. `sort` is `newest`, `downloads`, `rating` or `year`. `view` is `saved` or `mine` 🔒 |
 | `GET /api/notes/:id` | One note with its details |
 | `GET /api/subjects` | The usual subjects and the ones students added |
+| `GET /api/universities` | Universities that have papers |
 | `GET /api/stats` | Totals for the home page |
 | `GET /api/leaderboard` | Top uploaders and most downloaded notes |
 | `POST /api/uploads` 🔒 | Checks the file and returns an upload link |
-| `POST /api/notes` 🔒 | Publishes an uploaded file as a note. A new `subject` is added for everyone. `videoLink` is an optional YouTube link |
+| `POST /api/notes` 🔒 | Publishes an uploaded file as a note. A new `subject` is added for everyone. `videoLink` is an optional YouTube link. A paper has `kind: "paper"`, `university` and `examYear`. `requestId` marks a request as answered |
 | `DELETE /api/notes/:id` 🔒 | Deletes your own note and its file. The owner can delete any note |
 | `PUT /api/notes/:id/rating` 🔒 | Rates a note from 1 to 5, once per person |
 | `PUT` or `DELETE /api/notes/:id/save` 🔒 | Saves a note for later, or removes it |
-| `POST /api/ask` 🔒 | Asks the AI helper a question |
+| `POST /api/ask` 🔒 | Asks the AI helper a question. With `noteId`, it reads that note's file |
+| `POST /api/notes/:id/summary` 🔒 | A short AI summary of the note |
+| `POST /api/notes/:id/quiz` 🔒 | An AI quiz from the note. `{"fresh": true}` makes new questions |
+| `GET` or `POST /api/notes/:id/comments` | Reads comments, or writes one 🔒 |
+| `DELETE /api/comments/:id` 🔒 | Deletes your own comment. The owner can delete any |
+| `PUT /api/notes/:id/report` 🔒 | Reports a note to the owner |
+| `GET` or `POST /api/requests` | Lists requested notes, or asks for one 🔒 |
+| `DELETE /api/requests/:id` 🔒 | Deletes your own request. The owner can delete any |
 | `POST /api/notes/:id/download` | Counts the download and returns a link that works for 5 minutes |
 | `GET /api/admin/stats` 👑 | Users, notes, downloads and AI questions |
+| `GET /api/admin/reports` 👑 | Reported notes with the reasons |
+| `DELETE /api/admin/notes/:id/reports` 👑 | Keeps a reported note and clears its reports |
 | `GET /api/admin/users?q=&page=` 👑 | Searches users by name |
 | `PUT` or `DELETE /api/admin/users/:id/block` 👑 | Blocks or unblocks a user |
 | `PUT` or `DELETE /api/admin/notes/:id/pin` 👑 | Pins a note to the top, or unpins it |

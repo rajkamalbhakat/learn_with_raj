@@ -2,10 +2,15 @@ import { randomUUID } from 'node:crypto';
 import express from 'express';
 import { HttpError } from './errors.js';
 import { MAX_FILE_SIZE } from './files.js';
-import { askInput, listInput, noteInput, SUBJECTS, starsInput, uploadInput, uuid } from './validate.js';
+import { askInput, commentInput, listInput, noteInput, reportInput, requestInput, SUBJECTS, starsInput, uploadInput, uuid } from './validate.js';
 
 const PAGE_SIZE = 24;
+const REQUESTS_PAGE = 10;
 const UPLOADS_PER_DAY = 30;
+const COMMENTS_PER_DAY = 50;
+const REQUESTS_PER_DAY = 5;
+const REPORTS_PER_DAY = 20;
+// Questions, summaries and quizzes all count.
 const QUESTIONS_PER_DAY = 20;
 const QUESTIONS_PER_DAY_ADMIN = 100;
 const QUESTIONS_PER_DAY_SITE = 300;
@@ -13,6 +18,7 @@ const QUESTIONS_PER_DAY_SITE = 300;
 const SORTS = {
   newest: 'n.created_at desc, n.id',
   downloads: 'n.downloads desc, n.created_at desc, n.id',
+  year: 'n.exam_year desc nulls last, n.created_at desc, n.id',
   rating: 'coalesce(r.stars, 0) desc, r.count desc nulls last, n.created_at desc, n.id',
 };
 
@@ -21,6 +27,8 @@ const NOTE_SELECT = `
   select n.id, n.title, n.subject, n.topic, n.university, n.semester, n.description, n.tags,
          n.video_id as "videoId", n.mime, n.file_name as "fileName", n.downloads, n.created_at as "createdAt",
          n.author_id as "authorId", u.name as author,
+         n.kind, n.exam_year as "examYear",
+         (select count(*) from comments c where c.note_id = n.id)::int as "commentCount",
          coalesce(r.stars, 0)::float8 as stars, coalesce(r.count, 0)::int as "ratingCount",
          n.pinned_at is not null as pinned,
          exists (select 1 from saves s where s.note_id = n.id and s.user_id = $1) as saved
@@ -34,7 +42,7 @@ const likePattern = q => `%${q.replace(/[\\%_]/g, '\\$&')}%`;
 
 const usualSubject = name => SUBJECTS.find(s => s.toLowerCase() === name.toLowerCase());
 
-export function createApp({ db, files, verifyToken, askAi, adminEmail = '' }) {
+export function createApp({ db, files, verifyToken, ai, adminEmail = '' }) {
   const app = express();
   app.disable('x-powered-by');
   app.use('/api', (req, res, next) => {
@@ -92,7 +100,7 @@ export function createApp({ db, files, verifyToken, askAi, adminEmail = '' }) {
   });
 
   app.get('/api/notes', async (req, res) => {
-    const { q, subject, sort, view, author, page } = listInput(req.query);
+    const { q, subject, sort, view, author, kind, university, page } = listInput(req.query);
     const user = await readUser(req);
     if ((view === 'mine' || view === 'saved') && !user) throw new HttpError(401, 'Please log in first.');
     const only = {
@@ -100,15 +108,17 @@ export function createApp({ db, files, verifyToken, askAi, adminEmail = '' }) {
       saved: 'and exists (select 1 from saves s where s.note_id = n.id and s.user_id = $1)',
     };
     const where = `where ($2 = '' or lower(n.subject) = lower($2)) and ($3 = '' or
-      concat_ws(' ', n.title, n.topic, n.subject, n.university, array_to_string(n.tags, ' ')) ilike $4)
+      concat_ws(' ', n.title, n.topic, n.subject, n.university, n.exam_year, array_to_string(n.tags, ' ')) ilike $4)
       and ($5 = '' or n.author_id = $5)
+      and ($6 = 'all' or n.kind = $6) and ($7 = '' or lower(n.university) = lower($7))
       ${Object.hasOwn(only, view) ? only[view] : ''}`;
-    const filters = [user?.id ?? null, subject, q, likePattern(q), author];
+    // Saved notes and someone's own notes include papers, so nothing they kept is hidden.
+    const filters = [user?.id ?? null, subject, q, likePattern(q), author, Object.hasOwn(only, view) ? 'all' : kind, university];
     // Pinned notes lead the normal list, but not a ranking or someone's own notes.
     const pinsFirst = Object.hasOwn(only, view) ? '' : 'n.pinned_at desc nulls last, ';
     const order = Object.hasOwn(SORTS, sort) && sort !== 'newest' ? SORTS[sort] : pinsFirst + SORTS.newest;
     const [list, count] = await Promise.all([
-      db.query(`${NOTE_SELECT} ${where} order by ${order} limit $6 offset $7`, [...filters, PAGE_SIZE, (page - 1) * PAGE_SIZE]),
+      db.query(`${NOTE_SELECT} ${where} order by ${order} limit $8 offset $9`, [...filters, PAGE_SIZE, (page - 1) * PAGE_SIZE]),
       db.query(`select count(*)::int as total, $1::text as visitor from notes n ${where}`, filters),
     ]);
     const { total } = count.rows[0];
@@ -125,6 +135,13 @@ export function createApp({ db, files, verifyToken, askAi, adminEmail = '' }) {
     const { rows } = await db.query(
       'select distinct on (lower(subject)) subject from notes order by lower(subject), created_at, id');
     res.json([...SUBJECTS, ...rows.map(r => r.subject).filter(name => !usualSubject(name))]);
+  });
+
+  // Universities that have papers, for the filter.
+  app.get('/api/universities', async (req, res) => {
+    const { rows } = await db.query(`select distinct on (lower(university)) university from notes
+      where kind = 'paper' order by lower(university), created_at, id`);
+    res.json(rows.map(r => r.university));
   });
 
   app.get('/api/stats', async (req, res) => {
@@ -175,15 +192,23 @@ export function createApp({ db, files, verifyToken, askAi, adminEmail = '' }) {
       'select subject from notes where lower(subject) = lower($1) order by created_at, id limit 1', [note.subject]);
     const subject = usualSubject(note.subject) ?? known.rows[0]?.subject ?? note.subject;
 
+    // The same for "vtu" and "VTU".
+    const university = note.university && ((await db.query(
+      'select university from notes where lower(university) = lower($1) order by created_at, id limit 1',
+      [note.university])).rows[0]?.university ?? note.university);
+
     // One statement, so a double click cannot publish the same upload twice.
     const { rows } = await db.query(
       `with file as (delete from uploads where id = $1 and user_id = $2 returning *)
-       insert into notes (author_id, title, subject, topic, university, semester, description, tags, video_id, file_path, file_name, mime, size)
-       select user_id, $3, $4, $5, $6, $7, $8, $9::text[], $11, path, file_name, mime, $10::int from file
+       insert into notes (author_id, title, subject, topic, university, semester, description, tags, video_id, kind, exam_year, file_path, file_name, mime, size)
+       select user_id, $3, $4, $5, $6, $7, $8, $9::text[], $11, $12, $13::smallint, path, file_name, mime, $10::int from file
        returning id`,
-      [note.uploadId, req.user.id, note.title, subject, note.topic, note.university,
-        note.semester, note.description, note.tags, size, note.videoId]);
+      [note.uploadId, req.user.id, note.title, subject, note.topic, university,
+        note.semester, note.description, note.tags, size, note.videoId, note.kind, note.examYear]);
     if (!rows.length) throw new HttpError(409, 'This file is already published.');
+    if (note.requestId) {
+      await db.query('update requests set note_id = $1 where id = $2 and note_id is null', [rows[0].id, note.requestId]);
+    }
     res.status(201).json(await getNote(rows[0].id, req.user.id));
   });
 
@@ -232,33 +257,89 @@ export function createApp({ db, files, verifyToken, askAi, adminEmail = '' }) {
     res.status(204).end();
   });
 
+  app.get('/api/notes/:id/comments', async (req, res) => {
+    const id = uuid(req.params.id);
+    const { page } = listInput(req.query);
+    const user = await readUser(req);
+    const { rows } = await db.query(
+      `select c.id, c.body as text, c.created_at as "createdAt", u.name as author,
+         c.user_id = n.author_id as "byUploader", coalesce(c.user_id = $1, false) as mine
+       from comments c join users u on u.id = c.user_id join notes n on n.id = c.note_id
+       where c.note_id = $2 order by c.created_at desc, c.id limit $3 offset $4`,
+      [user?.id ?? null, id, PAGE_SIZE + 1, (page - 1) * PAGE_SIZE]);
+    res.json({ comments: rows.slice(0, PAGE_SIZE), hasMore: rows.length > PAGE_SIZE });
+  });
+
+  app.post('/api/notes/:id/comments', requireUser, async (req, res) => {
+    const id = uuid(req.params.id);
+    const comment = commentInput(req.body);
+    await getNote(id);
+    await checkDailyLimit('comments', req.user.id, COMMENTS_PER_DAY, 'You have written enough comments for today. Try again tomorrow.');
+    await db.query('insert into comments (note_id, user_id, body) values ($1, $2, $3)', [id, req.user.id, comment]);
+    res.status(204).end();
+  });
+
+  app.delete('/api/comments/:id', requireUser, async (req, res) => {
+    await deleteOwn('comments', uuid(req.params.id, 'Comment not found.'), req.user, 'Comment not found.');
+    res.status(204).end();
+  });
+
+  // Reporting again replaces the first report.
+  app.put('/api/notes/:id/report', requireUser, async (req, res) => {
+    const id = uuid(req.params.id);
+    const { reason, details } = reportInput(req.body);
+    const note = await getNote(id);
+    if (note.authorId === req.user.id) throw new HttpError(403, 'This is your own note. You can delete it instead.');
+    await checkDailyLimit('reports', req.user.id, REPORTS_PER_DAY, 'You have sent enough reports for today. Try again tomorrow.');
+    await db.query(
+      `insert into reports (note_id, user_id, reason, details) values ($1, $2, $3, $4)
+       on conflict (note_id, user_id) do update set reason = excluded.reason, details = excluded.details, created_at = now()`,
+      [id, req.user.id, reason, details]);
+    res.status(204).end();
+  });
+
+  // Open requests come first.
+  app.get('/api/requests', async (req, res) => {
+    const { page } = listInput(req.query);
+    const user = await readUser(req);
+    const { rows } = await db.query(
+      `select r.id, r.title, r.subject, r.details, r.note_id as "noteId", r.created_at as "createdAt",
+         u.name as author, coalesce(r.user_id = $1, false) as mine
+       from requests r join users u on u.id = r.user_id
+       order by r.note_id is not null, r.created_at desc, r.id limit $2 offset $3`,
+      [user?.id ?? null, REQUESTS_PAGE + 1, (page - 1) * REQUESTS_PAGE]);
+    res.json({ requests: rows.slice(0, REQUESTS_PAGE), hasMore: rows.length > REQUESTS_PAGE });
+  });
+
+  app.post('/api/requests', requireUser, async (req, res) => {
+    const { title, subject, details } = requestInput(req.body);
+    await checkDailyLimit('requests', req.user.id, REQUESTS_PER_DAY, `You can ask for ${REQUESTS_PER_DAY} notes a day. Try again tomorrow.`);
+    await db.query('insert into requests (user_id, title, subject, details) values ($1, $2, $3, $4)',
+      [req.user.id, title, subject, details]);
+    res.status(204).end();
+  });
+
+  app.delete('/api/requests/:id', requireUser, async (req, res) => {
+    await deleteOwn('requests', uuid(req.params.id, 'Request not found.'), req.user, 'Request not found.');
+    res.status(204).end();
+  });
+
   app.post('/api/ask', requireUser, async (req, res) => {
-    if (!askAi) throw new HttpError(503, 'The AI helper is not set up yet.');
     const { question, history, noteId } = askInput(req.body);
-    let note = null;
-    if (noteId) {
-      const { title, subject, topic, description, tags } = await getNote(noteId);
-      note = { title, subject, topic, description, tags };
-    }
+    const note = noteId ? await noteForAi(noteId) : null;
+    const { result, left } = await useAi(req.user, async () =>
+      ai.answer({ question, history, note: note?.details, file: note && await note.loadFile() }));
+    res.json({ answer: result, left });
+  });
 
-    const site = await db.query('select coalesce(sum(count), 0)::int as count from ai_usage where day = current_date');
-    if (site.rows[0].count >= QUESTIONS_PER_DAY_SITE) throw new HttpError(429, 'The AI helper is resting for today. Try again tomorrow.');
-    const limit = questionsPerDay(req.user);
-    // Counted before asking, so questions sent at the same moment cannot pass the limit.
-    const used = await db.query(
-      `insert into ai_usage (user_id, count) values ($1, 1)
-       on conflict (day, user_id) do update set count = ai_usage.count + 1 where ai_usage.count < $2
-       returning count`, [req.user.id, limit]);
-    if (!used.rows.length) throw new HttpError(429, `You can ask ${limit} questions a day. Try again tomorrow.`);
+  // Made once per note, then shown to everyone from the database without using up a question.
+  app.post('/api/notes/:id/summary', requireUser, async (req, res) => {
+    res.json(await madeOnce('summary', uuid(req.params.id), req.user));
+  });
 
-    try {
-      const answer = await askAi({ question, history, note });
-      res.json({ answer, left: limit - used.rows[0].count });
-    } catch (err) {
-      console.error('AI helper failed:', err);
-      await db.query('update ai_usage set count = count - 1 where day = current_date and user_id = $1 and count > 0', [req.user.id]);
-      throw new HttpError(502, 'The AI helper could not answer right now. Please try again in a minute.');
-    }
+  // { fresh: true } replaces the quiz with new questions.
+  app.post('/api/notes/:id/quiz', requireUser, async (req, res) => {
+    res.json(await madeOnce('quiz', uuid(req.params.id), req.user, req.body?.fresh === true));
   });
 
   app.get('/api/admin/stats', async (req, res) => {
@@ -266,6 +347,7 @@ export function createApp({ db, files, verifyToken, askAi, adminEmail = '' }) {
       (select count(*) from users)::int as users,
       (select count(*) from users where blocked_at is not null)::int as blocked,
       (select count(*) from notes)::int as notes,
+      (select count(distinct note_id) from reports)::int as reported,
       (select coalesce(sum(downloads), 0) from notes)::int as downloads,
       (select coalesce(sum(count), 0) from ai_usage)::int as questions,
       (select coalesce(sum(count), 0) from ai_usage where day = current_date)::int as "questionsToday"`);
@@ -303,6 +385,25 @@ export function createApp({ db, files, verifyToken, askAi, adminEmail = '' }) {
   app.put('/api/admin/notes/:id/pin', setPinned(true));
   app.delete('/api/admin/notes/:id/pin', setPinned(false));
 
+  // One entry per reported note, the most reported first.
+  app.get('/api/admin/reports', async (req, res) => {
+    const { rows } = await db.query(
+      `select n.id, n.title, n.subject, u.name as author, count(*)::int as count,
+         json_agg(json_build_object('reason', r.reason, 'details', r.details, 'by', reporter.name) order by r.created_at desc) as reports
+       from reports r
+       join notes n on n.id = r.note_id
+       join users u on u.id = n.author_id
+       join users reporter on reporter.id = r.user_id
+       group by n.id, u.name
+       order by count(*) desc, max(r.created_at) desc, n.id limit 100`);
+    res.json(rows);
+  });
+
+  app.delete('/api/admin/notes/:id/reports', async (req, res) => {
+    await db.query('delete from reports where note_id = $1', [uuid(req.params.id)]);
+    res.status(204).end();
+  });
+
   if (files.local) {
     app.put('/api/local-files/:path', express.raw({ type: () => true, limit: MAX_FILE_SIZE }), async (req, res) => {
       const { rows } = await db.query('select 1 from uploads where path = $1', [req.params.path]);
@@ -332,6 +433,75 @@ export function createApp({ db, files, verifyToken, askAi, adminEmail = '' }) {
     const { rows } = await db.query(`${NOTE_SELECT} where n.id = $2`, [userId, id]);
     if (!rows.length) throw new HttpError(404, 'Note not found.');
     return rows[0];
+  }
+
+  // `table` is always one of our own table names, never something a visitor sent.
+  async function checkDailyLimit(table, userId, limit, message) {
+    const { rows } = await db.query(
+      `select count(*)::int as count from ${table} where user_id = $1 and created_at > now() - interval '1 day'`, [userId]);
+    if (rows[0].count >= limit) throw new HttpError(429, message);
+  }
+
+  async function deleteOwn(table, id, user, missing) {
+    const { rows } = await db.query(
+      `with found as (select user_id from ${table} where id = $1),
+         gone as (delete from ${table} where id = $1 and (user_id = $2 or $3::boolean))
+       select user_id = $2 or $3::boolean as allowed from found`, [id, user.id, user.admin]);
+    if (!rows.length) throw new HttpError(404, missing);
+    if (!rows[0].allowed) throw new HttpError(403, 'You can only delete your own.');
+  }
+
+  async function noteForAi(id) {
+    const { title, subject, topic, description, tags, mime, kind, examYear } = await getNote(id);
+    const details = { title, subject, topic, description, tags, ...(kind === 'paper' && { previousYearPaper: examYear }) };
+    const loadFile = async () => {
+      const { rows } = await db.query('select file_path from notes where id = $1', [id]);
+      if (!rows.length) throw new HttpError(404, 'Note not found.');
+      return { mime, data: await files.read(rows[0].file_path) };
+    };
+    return { details, loadFile };
+  }
+
+  // Runs one AI task and counts it. A task that fails is given back.
+  async function useAi(user, task) {
+    if (!ai) throw new HttpError(503, 'The AI helper is not set up yet.');
+    const site = await db.query('select coalesce(sum(count), 0)::int as count from ai_usage where day = current_date');
+    if (site.rows[0].count >= QUESTIONS_PER_DAY_SITE) throw new HttpError(429, 'The AI helper is resting for today. Try again tomorrow.');
+    const limit = questionsPerDay(user);
+    // Counted before asking, so questions sent at the same moment cannot pass the limit.
+    const used = await db.query(
+      `insert into ai_usage (user_id, count) values ($1, 1)
+       on conflict (day, user_id) do update set count = ai_usage.count + 1 where ai_usage.count < $2
+       returning count`, [user.id, limit]);
+    if (!used.rows.length) throw new HttpError(429, `You can use the AI helper ${limit} times a day. Try again tomorrow.`);
+
+    try {
+      return { result: await task(), left: limit - used.rows[0].count };
+    } catch (err) {
+      await db.query('update ai_usage set count = count - 1 where day = current_date and user_id = $1 and count > 0', [user.id]);
+      if (err instanceof HttpError) throw err;
+      console.error('AI helper failed:', err);
+      throw new HttpError(502, 'The AI helper could not answer right now. Please try again in a minute.');
+    }
+  }
+
+  async function madeOnce(kind, id, user, fresh = false) {
+    const note = await noteForAi(id);
+    if (!fresh) {
+      const { rows } = await db.query('select content from note_ai where note_id = $1 and kind = $2', [id, kind]);
+      if (rows.length) return { [kind]: rows[0].content };
+    }
+    const { result, left } = await useAi(user, async () => {
+      const made = await ai[kind]({ note: note.details, file: await note.loadFile() });
+      if (!made.length) throw new HttpError(422, 'This note has too little to make a quiz from.');
+      return made;
+    });
+    // The note may have been deleted while the AI was reading it.
+    await db.query(
+      `insert into note_ai (note_id, kind, content) select id, $2, $3::jsonb from notes where id = $1
+       on conflict (note_id, kind) do update set content = excluded.content, created_at = now()`,
+      [id, kind, JSON.stringify(result)]);
+    return { [kind]: result, left };
   }
 
   // The database row is already gone, so a leftover file must not fail the request.

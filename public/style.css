@@ -76,8 +76,8 @@ nav { position:sticky; top:0; z-index:100; display:flex; align-items:center; gap
 .book:nth-child(2){animation-delay:.05s} .book:nth-child(3){animation-delay:.1s} .book:nth-child(4){animation-delay:.15s} .book:nth-child(5){animation-delay:.2s} .book:nth-child(6){animation-delay:.25s}
 .book:hover,.book:focus-visible { transform:none; }
 @keyframes shelve { from { transform:translateY(100%); } }
-.book-label { display:block; background:#fff; color:#17203a; border-radius:3px; padding:12px 8px; line-height:1.15; }
-.book-label .hand { display:block; font-weight:700; font-size:1.15rem; color:#1f45b5; }
+.book-label { display:block; background:#fff; color:#17203a; border-radius:3px; padding:12px 4px; line-height:1.15; }
+.book-label .hand { display:block; font-weight:700; font-size:1rem; color:#1f45b5; }
 .book-hint { display:block; font-size:0.85rem; margin-top:4px; color:#46506c; }
 
 /* SECTIONS */
@@ -202,8 +202,6 @@ footer { display:flex; justify-content:space-between; align-items:center; paddin
   .split,.leaderboard-grid { grid-template-columns:minmax(0,1fr); }
   .shelf { justify-content:flex-start; overflow-x:auto; }
   .book { flex:0 0 140px; padding-left:20px; padding-right:9px; }
-  .book-label { padding:12px 4px; }
-  .book-label .hand { font-size:1rem; }
 }
 @media (max-width:520px) {
   .nav-actions .btn { padding:7px 11px; font-size:0.95rem; }

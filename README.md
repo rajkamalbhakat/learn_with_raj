@@ -22,6 +22,8 @@ npm run dev
 
 Open http://localhost:3000. You do not need any keys: this uses a small local database and keeps files in `.data/`. Logging in uses the real Firebase project.
 
+If the site's address ever changes, update `LIVE_HOST` in `public/shared.js`. Then add the address in Firebase (Authentication, Settings, Authorized domains), and add `https://<address>/__/auth/handler` to the web client's authorized redirect URIs in Google Cloud. Google login stops working without both.
+
 To try the AI helper too, copy `.env.example` to `.env` and add a Gemini key.
 
 Run the tests with `npm test`.

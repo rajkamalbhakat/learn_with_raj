@@ -102,6 +102,24 @@ window.openModal = function(type) {
   document.getElementById('auth-modal').classList.add('open');
 };
 
+function authMessage(err) {
+  const messages = {
+    'auth/invalid-credential':     'Wrong email or password. If you signed up with Google, use that button.',
+    'auth/wrong-password':         'Wrong email or password.',
+    'auth/user-not-found':         'Wrong email or password.',
+    'auth/email-already-in-use':   'This email already has an account. Log in instead.',
+    'auth/weak-password':          'Use at least 6 characters for the password.',
+    'auth/invalid-email':          'Check the email address.',
+    'auth/too-many-requests':      'Too many tries. Wait a few minutes and try again.',
+    'auth/network-request-failed': 'No connection. Check your internet and try again.',
+    'auth/popup-blocked':          'Your browser blocked the Google window. Allow pop-ups and try again.',
+    'auth/popup-closed-by-user':   'The Google window was closed before you finished.',
+    'auth/unauthorized-domain':    'Google login does not work at this address. Use learn-with-raj.vercel.app, or your email and password.',
+  };
+  if (!messages[err.code]) console.error(err);
+  return messages[err.code] || 'Could not log you in. Please try again.';
+}
+
 window.loginEmail = async function() {
   const email = document.getElementById('auth-email').value.trim();
   const pass  = document.getElementById('auth-pass').value;
@@ -110,7 +128,7 @@ window.loginEmail = async function() {
     closeModalDirect();
     showToast('Logged in successfully!', '#4ade80');
   } catch(e) {
-    document.getElementById('auth-error').textContent = e.message;
+    document.getElementById('auth-error').textContent = authMessage(e);
   }
 };
 
@@ -126,7 +144,7 @@ window.signupEmail = async function() {
     closeModalDirect();
     showToast(`Welcome, ${name}!`, '#4ade80');
   } catch(e) {
-    document.getElementById('auth-error').textContent = e.message;
+    document.getElementById('auth-error').textContent = authMessage(e);
   }
 };
 
@@ -136,7 +154,7 @@ window.loginGoogle = async function() {
     closeModalDirect();
     showToast('Logged in with Google!', '#4ade80');
   } catch(e) {
-    document.getElementById('auth-error').textContent = e.message;
+    document.getElementById('auth-error').textContent = authMessage(e);
   }
 };
 

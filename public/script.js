@@ -37,7 +37,8 @@ async function api(path, { method = 'GET', body } = {}) {
   const headers = {};
   if (body) headers['Content-Type'] = 'application/json';
   if (currentUser) headers.Authorization = `Bearer ${await currentUser.getIdToken()}`;
-  const res  = await fetch(`/api${path}`, { method, headers, body: body && JSON.stringify(body) });
+  const res  = await fetch(`/api${path}`, { method, headers, body: body && JSON.stringify(body), signal: AbortSignal.timeout(45_000) })
+    .catch(err => { throw new Error(err.name === 'TimeoutError' ? 'That took too long. Please try again.' : 'Could not reach the server. Check your internet and try again.'); });
   const data = await res.json().catch(() => null);
   if (!res.ok) throw new Error(data?.error || 'The server did not respond. Please try again.');
   return data;
